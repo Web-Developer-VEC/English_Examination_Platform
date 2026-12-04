@@ -35,7 +35,10 @@ export default function AdminDashboard() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [department, setDepartment] = useState("All");
+  const [batch, setBatch] = useState("All");
+  const [section, setSection] = useState("All");
   const [category, setCategory] = useState("All");
+  const [questionCode, setQuestionCode] = useState("All");
   const [status, setStatus] = useState("All");
   const [recordsPerPage, setRecordsPerPage] = useState(10);
   const [currentPage, setCurrentPage] = useState(1);
@@ -221,18 +224,76 @@ export default function AdminDashboard() {
   // FILTERED DATA
   // ==========================================================
 
+  const branchOptions = useMemo(() => {
+    const branches = [
+      ...new Set(visibleTests.map((item) => item.department)),
+    ]
+      .filter((val) => val && val !== "N/A")
+      .sort((a, b) => a.localeCompare(b));
+    return ["All", ...branches];
+  }, [visibleTests]);
+
+  const batchOptions = useMemo(() => {
+    const batches = [...new Set(visibleTests.map((item) => item.batch))]
+      .filter((val) => val && val !== "N/A")
+      .sort((a, b) =>
+        a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" }),
+      );
+    return ["All", ...batches];
+  }, [visibleTests]);
+
+  const sectionOptions = useMemo(() => {
+    const sections = [...new Set(visibleTests.map((item) => item.section))]
+      .filter((val) => val && val !== "N/A")
+      .sort((a, b) =>
+        a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" }),
+      );
+    return ["All", ...sections];
+  }, [visibleTests]);
+
+  const questionCodeFilterOptions = useMemo(() => {
+    const codes = [...new Set(visibleTests.map((item) => item.questionCode))]
+      .filter((val) => val && val !== "-" && val !== "N/A")
+      .sort((a, b) =>
+        a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" }),
+      );
+    return ["All", ...codes];
+  }, [visibleTests]);
+
+  const categoryOptions = useMemo(() => {
+    const categories = [...new Set(visibleTests.map((item) => item.category))]
+      .filter((val) => val && val !== "N/A")
+      .sort((a, b) => a.localeCompare(b));
+    return ["All", ...categories];
+  }, [visibleTests]);
+
   const filteredTests = useMemo(() => {
     const filtered = visibleTests.filter((test) => {
       const matchDepartment =
         department === "All" || test.department === department;
 
+      const matchBatch = batch === "All" || test.batch === batch;
+
+      const matchSection = section === "All" || test.section === section;
+
       const matchCategory = category === "All" || test.category === category;
+
+      const matchQuestionCode =
+        questionCode === "All" || test.questionCode === questionCode;
 
       const matchStatus = status === "All" || test.status === status;
 
       const matchDate = selectedDate === "" || test.date === selectedDate;
 
-      return matchDepartment && matchCategory && matchStatus && matchDate;
+      return (
+        matchDepartment &&
+        matchBatch &&
+        matchSection &&
+        matchCategory &&
+        matchQuestionCode &&
+        matchStatus &&
+        matchDate
+      );
     });
 
     // Ongoing → Upcoming → Completed
@@ -270,7 +331,16 @@ export default function AdminDashboard() {
     });
 
     return filtered;
-  }, [tests, department, category, status, selectedDate]);
+  }, [
+    visibleTests,
+    department,
+    batch,
+    section,
+    category,
+    questionCode,
+    status,
+    selectedDate,
+  ]);
 
   // ==========================================================
   // PAGINATION
@@ -287,7 +357,15 @@ export default function AdminDashboard() {
 
   useEffect(() => {
     setCurrentPage(1);
-  }, [department, category, status, selectedDate]);
+  }, [
+    department,
+    batch,
+    section,
+    category,
+    questionCode,
+    status,
+    selectedDate,
+  ]);
 
   const handleDeleteTest = (test) => {
     setConfirmModal({
@@ -576,14 +654,20 @@ export default function AdminDashboard() {
               Filters
             </span>
             {(department !== "All" ||
+              batch !== "All" ||
+              section !== "All" ||
               category !== "All" ||
+              questionCode !== "All" ||
               selectedDate !== "" ||
               status !== "All") && (
               <button
                 type="button"
                 onClick={() => {
                   setDepartment("All");
+                  setBatch("All");
+                  setSection("All");
                   setCategory("All");
+                  setQuestionCode("All");
                   setSelectedDate("");
                   setStatus("All");
                 }}
@@ -595,46 +679,74 @@ export default function AdminDashboard() {
             )}
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-5">
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 xl:grid-cols-12 gap-5">
+            {/* BATCH */}
+            <div className="min-w-0 xl:col-span-2">
+              <label className="mb-1.5 block text-sm font-semibold text-[#000000]">
+                Batch
+              </label>
+              <ThemeDropdown
+                value={batch}
+                options={batchOptions}
+                onChange={setBatch}
+                placeholder="Select Batch"
+              />
+            </div>
+
             {/* DEPARTMENT / BRANCH */}
-            <div>
+            <div className="min-w-0 xl:col-span-5">
               <label className="mb-1.5 block text-sm font-semibold text-[#000000]">
                 Branch
               </label>
               <ThemeDropdown
                 value={department}
-                options={[
-                  "All",
-                  ...[...new Set(tests.map((item) => item.department))].filter(
-                    Boolean,
-                  ),
-                ]}
+                options={branchOptions}
                 onChange={setDepartment}
                 placeholder="Select Branch"
               />
             </div>
 
+            {/* SECTION */}
+            <div className="min-w-0 xl:col-span-2">
+              <label className="mb-1.5 block text-sm font-semibold text-[#000000]">
+                Section
+              </label>
+              <ThemeDropdown
+                value={section}
+                options={sectionOptions}
+                onChange={setSection}
+                placeholder="Select Section"
+              />
+            </div>
+
             {/* CATEGORY */}
-            <div>
+            <div className="min-w-0 xl:col-span-3">
               <label className="mb-1.5 block text-sm font-semibold text-[#000000]">
                 Category
               </label>
               <ThemeDropdown
                 value={category}
-                options={[
-                  "All",
-                  "Re-Test",
-                  ...[...new Set(visibleTests.map((item) => item.category))]
-                    .filter(Boolean)
-                    .filter((item) => item !== "Re-Test"),
-                ]}
+                options={categoryOptions}
                 onChange={setCategory}
                 placeholder="Select Category"
               />
             </div>
 
+            {/* QUESTION CODE */}
+            <div className="min-w-0 xl:col-span-4">
+              <label className="mb-1.5 block text-sm font-semibold text-[#000000]">
+                Question Code
+              </label>
+              <ThemeDropdown
+                value={questionCode}
+                options={questionCodeFilterOptions}
+                onChange={setQuestionCode}
+                placeholder="Select Question Code"
+              />
+            </div>
+
             {/* DATE */}
-            <div>
+            <div className="min-w-0 xl:col-span-4">
               <label className="mb-1.5 block text-sm font-semibold text-[#000000]">
                 Date
               </label>
@@ -645,18 +757,21 @@ export default function AdminDashboard() {
                   onChange={(e) => setSelectedDate(e.target.value)}
                   className="
                   w-full
-                  h-11
-                  px-3
-                  rounded-lg
+                  h-[48px]
+                  px-4
+                  rounded-xl
                   border
-                  border-gray-300
+                  border-black/15
+                  hover:border-black/30
                   focus:outline-none
-                  focus:ring-2
-                  focus:ring-yellow-300
-                  focus:border-[#FDCC03]
-                  text-sm
-                  text-gray-700
+                  focus:border-[#fdcc03]
+                  focus:shadow-[0_0_0_3px_rgba(253,204,3,0.15)]
+                  text-[15px]
+                  font-medium
+                  text-black
                   bg-white
+                  transition-all
+                  duration-200
                   "
                 />
                 {selectedDate && (
@@ -673,13 +788,13 @@ export default function AdminDashboard() {
             </div>
 
             {/* STATUS */}
-            <div>
+            <div className="min-w-0 xl:col-span-4">
               <label className="mb-1.5 block text-sm font-semibold text-[#000000]">
                 Status
               </label>
               <ThemeDropdown
                 value={status}
-                options={["All", "Completed", "Ongoing", "Upcoming"]}
+                options={["All", "Ongoing", "Upcoming", "Completed"]}
                 onChange={setStatus}
                 placeholder="Select Status"
               />

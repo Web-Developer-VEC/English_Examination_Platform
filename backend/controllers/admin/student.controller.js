@@ -426,6 +426,13 @@ const updateStudentDetailsByAdmin = async (req, res) => {
 
     const finalUsername = finalRegisterNo ? finalRegisterNo : newAdmissionNo;
 
+    const normalizedDob = (() => {
+      if (dob === undefined) return student.dob;
+      const trimmed = String(dob).trim();
+      const ymd = trimmed.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+      return ymd ? `${ymd[3]}-${ymd[2]}-${ymd[1]}` : trimmed;
+    })();
+
     const updateData = {
       admissionNo: newAdmissionNo,
       name: name !== undefined ? String(name).trim() : student.name,
@@ -434,7 +441,7 @@ const updateStudentDetailsByAdmin = async (req, res) => {
       email: email !== undefined ? String(email).trim() : student.email,
       phone: phone !== undefined ? String(phone).trim() : student.phone,
       gender: gender !== undefined ? String(gender).trim() : student.gender,
-      dob: dob !== undefined ? String(dob).trim() : student.dob,
+      dob: normalizedDob,
       updatedAt: new Date(),
     };
 

@@ -99,6 +99,80 @@ const getErrorMessage = (data, fallback) =>
   data?.errors?.[0]?.message ||
   fallback;
 
+const isValidCalendarDate = (year, month, day) => {
+  const y = Number(year);
+  const m = Number(month);
+  const d = Number(day);
+  if (!Number.isInteger(y) || !Number.isInteger(m) || !Number.isInteger(d)) {
+    return false;
+  }
+  const date = new Date(y, m - 1, d);
+  return (
+    date.getFullYear() === y &&
+    date.getMonth() === m - 1 &&
+    date.getDate() === d
+  );
+};
+
+// HTML <input type="date"> requires YYYY-MM-DD, while DB stores DD-MM-YYYY.
+const formatDobForDateInput = (rawDob) => {
+  const value = String(rawDob ?? "").trim();
+  if (!value) return "";
+
+  const isoDateTimeMatch = value.match(/^(\d{4})-(\d{1,2})-(\d{1,2})T/);
+  if (isoDateTimeMatch) {
+    const [, year, month, day] = isoDateTimeMatch;
+    const mm = month.padStart(2, "0");
+    const dd = day.padStart(2, "0");
+    return isValidCalendarDate(year, mm, dd) ? `${year}-${mm}-${dd}` : "";
+  }
+
+  const normalized = value.replace(/[/.]/g, "-");
+
+  const ymdMatch = normalized.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+  if (ymdMatch) {
+    const [, year, month, day] = ymdMatch;
+    const mm = month.padStart(2, "0");
+    const dd = day.padStart(2, "0");
+    return isValidCalendarDate(year, mm, dd) ? `${year}-${mm}-${dd}` : "";
+  }
+
+  const dmyMatch = normalized.match(/^(\d{1,2})-(\d{1,2})-(\d{2}|\d{4})$/);
+  if (dmyMatch) {
+    let [, day, month, year] = dmyMatch;
+    if (year.length === 2) {
+      const numYear = parseInt(year, 10);
+      year = String(numYear < 50 ? 2000 + numYear : 1900 + numYear);
+    }
+    const dd = day.padStart(2, "0");
+    const mm = month.padStart(2, "0");
+    return isValidCalendarDate(year, mm, dd) ? `${year}-${mm}-${dd}` : "";
+  }
+
+  return "";
+};
+
+const formatDobForStorage = (inputDob) => {
+  const value = String(inputDob ?? "").trim();
+  if (!value) return "";
+
+  const normalized = value.replace(/[/.]/g, "-");
+
+  const ymdMatch = normalized.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+  if (ymdMatch) {
+    const [, year, month, day] = ymdMatch;
+    return `${day.padStart(2, "0")}-${month.padStart(2, "0")}-${year}`;
+  }
+
+  const dmyMatch = normalized.match(/^(\d{1,2})-(\d{1,2})-(\d{4})$/);
+  if (dmyMatch) {
+    const [, day, month, year] = dmyMatch;
+    return `${day.padStart(2, "0")}-${month.padStart(2, "0")}-${year}`;
+  }
+
+  return value;
+};
+
 const normalizeStudent = (student = {}) => {
   const rawEnabled = Boolean(
     getValue(student, [
@@ -519,7 +593,7 @@ const StudentProfileAccess = () => {
       email: student.email || "",
       phone: student.phone || "",
       gender: student.gender || "",
-      dob: student.dob ? String(student.dob).trim() : "",
+      dob: formatDobForDateInput(student.dob),
     });
     setStudentDetailsModal({
       isOpen: true,
@@ -564,7 +638,7 @@ const StudentProfileAccess = () => {
         email: studentDetailsForm.email.trim(),
         phone: studentDetailsForm.phone.trim(),
         gender: studentDetailsForm.gender.trim(),
-        dob: studentDetailsForm.dob.trim(),
+        dob: formatDobForStorage(studentDetailsForm.dob),
       };
 
       const result = await updateStudentDetailsByAdmin(payload);
@@ -2124,7 +2198,7 @@ const StudentProfileAccess = () => {
                     disabled={savingStudentDetails}
                   />
                   <span className="field-hint">
-                    Format: YYYY-MM-DD. Also serves as student's default password.
+                    Saved as DD-MM-YYYY. Also serves as student's default password.
                   </span>
                 </div>
 

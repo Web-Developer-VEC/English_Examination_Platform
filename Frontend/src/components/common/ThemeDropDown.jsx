@@ -217,6 +217,7 @@ const ThemeDropdown = ({
                     }
                     className={`
                       mb-0.5
+                      flex
                       w-full
                       items-center
                       rounded-lg
