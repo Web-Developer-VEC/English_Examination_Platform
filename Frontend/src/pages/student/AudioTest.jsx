@@ -14,6 +14,10 @@ import {
   clearTestState,
   getStudentSession,
   getSubjectDetails,
+  formatEndTimeIST,
+  getServerOffsetMs,
+  isPastExamHoursIST,
+  resolveExamEndTimestamp,
 } from "../../utils/helpers";
 import {
   syncExam,
@@ -32,6 +36,9 @@ export default function AudioTest() {
   const malpracticeReportingRef = useRef(false);
   const examRemainingRef = useRef(0);
   const hasAutoSubmittedRef = useRef(false);
+  const isSubmittingRef = useRef(false);
+  const submittedRef = useRef(false);
+  const endTimestampRef = useRef(null);
 
   const [examRemaining, setExamRemaining] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
@@ -43,6 +50,7 @@ export default function AudioTest() {
   const [syncingQuestions, setSyncingQuestions] = useState({});
   const [playCount, setPlayCount] = useState(0);
   const [submitted, setSubmitted] = useState(false);
+  const [autoSubmittedMessage, setAutoSubmittedMessage] = useState("");
   const [isRestored, setIsRestored] = useState(false);
   const [showSuccess, setShowSuccess] = useState(false);
   const [countdown, setCountdown] = useState(5);
@@ -56,6 +64,7 @@ export default function AudioTest() {
   const admissionNo = studentSession?.user?.admissionNo;
   const testId = examData?.testId;
   const subjectDetails = getSubjectDetails(examData?.semester);
+  const formattedEndTime = formatEndTimeIST(examData?.endTime);
   const MAX_PLAYS = 2;
   const audioProgress =
     duration > 0 ? ((duration - currentTime) / duration) * 100 : 0;
@@ -259,16 +268,69 @@ export default function AudioTest() {
     }
   };
 
+  const startRedirectCountdown = (initialSeconds = 7) => {
+    let seconds = initialSeconds;
+    setCountdown(seconds);
+    const redirectTimer = setInterval(() => {
+      seconds--;
+      setCountdown(seconds);
+      if (seconds <= 0) {
+        clearInterval(redirectTimer);
+        navigate("/student/dashboard");
+      }
+    }, 1000);
+  };
+
+  const triggerAutoSubmit = async (reasonMessage) => {
+    if (
+      hasAutoSubmittedRef.current ||
+      examClosedRef.current ||
+      submittedRef.current ||
+      isSubmittingRef.current
+    ) {
+      return;
+    }
+
+    const activeTestId = examData?.testId || testId;
+    if (!activeTestId || !admissionNo) {
+      navigate("/student/dashboard");
+      return;
+    }
+
+    hasAutoSubmittedRef.current = true;
+    isSubmittingRef.current = true;
+    setIsSubmitting(true);
+    clearTestState(admissionNo, testId);
+
+    try {
+      await submitExam({
+        testId: activeTestId,
+        admissionNo,
+      });
+    } catch (error) {
+      console.error("Auto submit on expiry error:", error);
+    } finally {
+      submittedRef.current = true;
+      setSubmitted(true);
+      setAutoSubmittedMessage(
+        reasonMessage ||
+          "Exam time has ended. Your answers have been automatically submitted."
+      );
+      setShowSuccess(true);
+      startRedirectCountdown(5);
+    }
+  };
+
   const handleSubmit = async () => {
-    if (isSubmitting) return;
+    if (isSubmittingRef.current || isSubmitting || submittedRef.current || submitted) {
+      return;
+    }
 
     if (examClosedRef.current) {
       console.error("Exam already closed due to malpractice.");
       return;
     }
 
-    if (submitted) {
-    }
     // Make sure all questions are answered
     if (!isAllQuestionsAnswered(answers, questions)) {
       return;
@@ -284,6 +346,8 @@ export default function AudioTest() {
       console.error("Test ID not found.");
       return;
     }
+    isSubmittingRef.current = true;
+    hasAutoSubmittedRef.current = true;
     setIsSubmitting(true);
     const payload = {
       admissionNo: session.user.admissionNo,
@@ -295,21 +359,19 @@ export default function AudioTest() {
         throw new Error(response?.message || "Failed to submit examination.");
       }
       // Exam successfully submitted
+      submittedRef.current = true;
       setSubmitted(true);
+      if (response?.autoSubmitted) {
+        setAutoSubmittedMessage(
+          response?.message ||
+            "Exam time ended and your answers were automatically submitted."
+        );
+      }
       setShowSuccess(true);
       // Stop saving old exam state
       clearTestState(admissionNo, testId);
       // Redirect countdown
-      let seconds = 7;
-      setCountdown(seconds);
-      const timer = setInterval(() => {
-        seconds--;
-        setCountdown(seconds);
-        if (seconds <= 0) {
-          clearInterval(timer);
-          navigate("/student/dashboard");
-        }
-      }, 1000);
+      startRedirectCountdown(7);
     } catch (error) {
       console.error("EXAM SUBMISSION FAILED:", error);
       setWarningMessage(
@@ -317,6 +379,8 @@ export default function AudioTest() {
       );
       setShowWarning(true);
       // Allow the student to try submitting again
+      isSubmittingRef.current = false;
+      hasAutoSubmittedRef.current = false;
       setIsSubmitting(false);
     }
   };
@@ -471,6 +535,7 @@ export default function AudioTest() {
         playCount,
         currentTime,
         timeRemaining: examRemaining,
+        endTimestamp: endTimestampRef.current,
       },
       admissionNo,
       testId,
@@ -494,6 +559,7 @@ export default function AudioTest() {
           playCount,
           currentTime: audioRef.current.currentTime,
           timeRemaining: examRemainingRef.current,
+          endTimestamp: endTimestampRef.current,
         },
         admissionNo,
         testId,
@@ -698,62 +764,57 @@ export default function AudioTest() {
       return;
     }
 
-    // Check if test was restored with remaining time from session or server
     const savedState = admissionNo && testId ? getTestState(admissionNo, testId) : null;
-    let initialSeconds;
+    const serverOffsetMs = getServerOffsetMs(examData);
+    const endTimestamp = resolveExamEndTimestamp(examData, savedState);
+    endTimestampRef.current = endTimestamp;
 
-    if (savedState?.timeRemaining != null && Number(savedState.timeRemaining) > 0) {
-      initialSeconds = Number(savedState.timeRemaining);
-    } else if (examData?.timeRemaining != null && Number(examData.timeRemaining) > 0) {
-      initialSeconds = Number(examData.timeRemaining);
-    } else {
-      initialSeconds = Number(examData.duration || 0) * 60;
-    }
+    const computeRemaining = () =>
+      Math.max(0, Math.ceil((endTimestamp - Date.now()) / 1000));
 
+    const initialSeconds = computeRemaining();
     setExamRemaining(initialSeconds);
     examRemainingRef.current = initialSeconds;
 
+    if (initialSeconds <= 0 || isPastExamHoursIST(serverOffsetMs)) {
+      const reason =
+        examData?.endTime && Date.now() + serverOffsetMs >= new Date(examData.endTime).getTime()
+          ? "Exam end time reached. Your answers have been automatically submitted."
+          : "Exam time has ended. Your answers have been automatically submitted.";
+      triggerAutoSubmit(reason);
+      return;
+    }
+
     const timer = setInterval(() => {
-      setExamRemaining((prev) => {
-        const istDate = new Date(
-          new Date().toLocaleString("en-US", { timeZone: "Asia/Kolkata" })
-        );
-        const istMinutes = istDate.getHours() * 60 + istDate.getMinutes();
-        const isPast5pmIST = istMinutes >= 1020 || istMinutes < 510;
+      if (submittedRef.current || examClosedRef.current) {
+        clearInterval(timer);
+        return;
+      }
 
-        if (prev <= 1 || isPast5pmIST) {
-          clearInterval(timer);
+      const nextRemaining = computeRemaining();
+      const pastHours = isPastExamHoursIST(serverOffsetMs);
 
-          clearTestState(admissionNo, testId);
+      if (nextRemaining <= 0 || pastHours) {
+        clearInterval(timer);
+        setExamRemaining(0);
+        examRemainingRef.current = 0;
 
-          if (
-            !hasAutoSubmittedRef.current &&
-            !examClosedRef.current &&
-            (examData?.testId || testId) &&
-            admissionNo
-          ) {
-            hasAutoSubmittedRef.current = true;
-            submitExam({
-              testId: examData?.testId || testId,
-              admissionNo,
-            }).catch((err) => {
-              console.error("Auto submit on duration expiry error:", err);
-            });
-          }
+        const reason =
+          examData?.endTime && Date.now() + serverOffsetMs >= new Date(examData.endTime).getTime()
+            ? "Exam end time reached. Your answers have been automatically submitted."
+            : "Exam time has ended. Your answers have been automatically submitted.";
+        triggerAutoSubmit(reason);
+        return;
+      }
 
-          navigate("/student/dashboard");
-
-          return 0;
-        }
-
-        return prev - 1;
-      });
+      setExamRemaining(nextRemaining);
+      examRemainingRef.current = nextRemaining;
     }, 1000);
 
     return () => {
       clearInterval(timer);
     };
-  }, [examData?.duration, examData?.timeRemaining, admissionNo, testId, navigate]);
+  }, [examData?.duration, examData?.timeRemaining, examData?.endTime, examData?.serverTime, examData?.resumed, admissionNo, testId]);
 
   return (
     <div className="min-h-screen bg-slate-50 font-sans text-slate-800 selection:bg-[#800000]/10 flex flex-col">
@@ -851,16 +912,16 @@ export default function AudioTest() {
               </svg>
             </div>
             <h2 className="text-2xl font-bold text-slate-900 mb-2">
-              Assessment Submitted
+              {autoSubmittedMessage ? "Time Up — Auto Submitted" : "Assessment Submitted"}
             </h2>
             <p className="text-slate-500 text-sm mb-8">
-              Your answers have been securely saved and recorded.
+              {autoSubmittedMessage || "Your answers have been securely saved and recorded."}
             </p>
             <div className="w-full">
               <div className="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden">
                 <div
                   className="h-full bg-green-500 transition-all duration-1000 ease-linear rounded-full"
-                  style={{ width: `${getProgress(countdown)}%` }}
+                  style={{ width: `${getProgress(countdown, autoSubmittedMessage ? 5 : 7)}%` }}
                 />
               </div>
               <p className="mt-4 text-xs text-slate-400 font-medium uppercase tracking-widest">
@@ -874,17 +935,24 @@ export default function AudioTest() {
       {/* FIXED EXAM TIMER */}
       <div className="fixed top-[160px] left-0 right-0 z-50">
         <div className="flex justify-end items-center py-3">
-          <div className="flex items-center px-5 py-2 rounded-lg border border-slate-300 bg-white shadow-sm">
-            <span className="text-lg font-medium text-gray-700">
-              Time Left:
-            </span>
+          <div className="flex items-center gap-3 px-5 py-2 rounded-lg border border-slate-300 bg-white shadow-sm">
+            {formattedEndTime && (
+              <span className="text-xs font-semibold text-slate-500 border-r border-slate-200 pr-3">
+                Ends at: <span className="text-slate-700">{formattedEndTime}</span>
+              </span>
+            )}
+            <div className="flex items-center">
+              <span className="text-lg font-medium text-gray-700">
+                Time Left:
+              </span>
 
-            <span
-              className={`ml-2 text-lg font-bold ${examRemainingPercentage < 10 ? "text-red-600" : "text-green-600"
-                }`}
-            >
-              {formatTime(examRemaining)}
-            </span>
+              <span
+                className={`ml-2 text-lg font-bold ${examRemainingPercentage < 10 ? "text-red-600" : "text-green-600"
+                  }`}
+              >
+                {formatTime(examRemaining)}
+              </span>
+            </div>
           </div>
         </div>
       </div>

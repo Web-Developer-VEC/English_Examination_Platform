@@ -4,6 +4,7 @@ const path = require("path");
 const { ObjectId } = require("mongodb");
 const { getDB } = require("../config/db");
 const { getSubjectDetails } = require("../utils/subjectHelper");
+const { getMarksPerQuestion } = require("../utils/marksHelper");
 
 // IMPORT YOUR EMAIL SERVICE HERE
 const { sendExamPDFEmail } = require("./report_mail.service");
@@ -447,12 +448,17 @@ const generateStudentExamPDF = async (testId, admissionNo ) => {
       examAttempt.malpractice?.status === true;
 
     const totalQuestions = questions.length;
+    const marksPerQuestion = getMarksPerQuestion({
+      category: examAttempt.category || exam.category,
+      cie: examAttempt.cie || exam.cie,
+    });
 
-    const totalMarks = examAttempt.totalMarks ?? totalQuestions;
+    const totalMarks =
+      examAttempt.totalMarks ?? totalQuestions * marksPerQuestion;
 
     const obtainedMarks = isMalpractice
       ? 0
-      : examAttempt.obtainedMarks ?? correctCount;
+      : examAttempt.obtainedMarks ?? correctCount * marksPerQuestion;
 
     const percentage = isMalpractice
       ? "0.00"

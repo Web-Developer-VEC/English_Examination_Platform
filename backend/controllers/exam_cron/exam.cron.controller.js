@@ -10,6 +10,7 @@ const {
   EXAM_START_MINUTES_IST,
   EXAM_END_MINUTES_IST,
 } = require("../../helper/ist_converter");
+const { getMarksPerQuestion } = require("../../utils/marksHelper");
 
 // ============================================================
 // GENERATE UNIQUE TEST CODE
@@ -122,6 +123,11 @@ const autoSubmitExam = async (db, examAttempt, test) => {
     // 5. EVALUATION
     // ====================================================
 
+    const marksPerQuestion = getMarksPerQuestion({
+      category: examAttempt.category || test?.category,
+      cie: examAttempt.cie || test?.cie,
+    });
+
     let obtainedMarks = 0;
     let correctAnswers = 0;
     let wrongAnswers = 0;
@@ -174,7 +180,7 @@ const autoSubmitExam = async (db, examAttempt, test) => {
       }
 
       if (isCorrect) {
-        obtainedMarks++;
+        obtainedMarks += marksPerQuestion;
         correctAnswers++;
       } else {
         wrongAnswers++;
@@ -186,7 +192,7 @@ const autoSubmitExam = async (db, examAttempt, test) => {
         options: question.options,
         studentAnswer,
         correctAnswer,
-        marks: isCorrect ? 1 : 0,
+        marks: isCorrect ? marksPerQuestion : 0,
       });
     }
 
@@ -195,7 +201,7 @@ const autoSubmitExam = async (db, examAttempt, test) => {
     // ====================================================
 
     const totalQuestions = questions.length;
-    const totalMarks = totalQuestions;
+    const totalMarks = totalQuestions * marksPerQuestion;
 
     const percentage =
       totalMarks === 0
@@ -368,6 +374,8 @@ const checkExams = async () => {
     // 3. CHECK AND AUTO-EVALUATE EXAM ATTEMPTS WHOSE DURATION HAS EXPIRED
     // ====================================================
 
+    const SCHEDULE_END_GRACE_MS = 60 * 1000; // 60-second grace window so client auto-submit runs first
+
     const activeAttempts = await db
       .collection("exam")
       .find({
@@ -375,6 +383,7 @@ const checkExams = async () => {
           { status: true },
           { result: "Pending" },
         ],
+        allowResume: { $ne: true },
         result: { $ne: "Malpractice" },
       })
       .toArray();
@@ -428,7 +437,7 @@ const checkExams = async () => {
 
         // B. Duration elapsed since start or resume
         if (!isExpired && durationMinutes > 0) {
-          const GRACE_PERIOD_MS = 30 * 1000; // 30-second grace window
+          const GRACE_PERIOD_MS = 60 * 1000; // 60-second grace window
 
           if (
             attempt.lastResumedAt &&
@@ -452,10 +461,10 @@ const checkExams = async () => {
           }
         }
 
-        // C. Overall scheduled test window has ended
+        // C. Overall scheduled test window has ended (plus grace buffer for client auto-submit)
         if (!isExpired && test?.endTime) {
           const scheduleEndTime = new Date(test.endTime);
-          if (scheduleEndTime <= now) {
+          if (scheduleEndTime.getTime() + SCHEDULE_END_GRACE_MS <= now.getTime()) {
             isExpired = true;
             expireReason = "schedule_end_time_passed";
           }
@@ -514,7 +523,7 @@ const checkExams = async () => {
       .collection("schedule")
       .find({
         endTime: {
-          $lte: now,
+          $lte: new Date(now.getTime() - SCHEDULE_END_GRACE_MS),
         },
         status: {
           $ne: "Completed",

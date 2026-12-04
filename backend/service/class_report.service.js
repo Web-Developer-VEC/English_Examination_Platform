@@ -8,6 +8,7 @@ const { ObjectId } = require("mongodb");
 const { getDB } = require("../config/db");
 const { uploadToS3 } = require("./s3.service");
 const { getSubjectDetails } = require("../utils/subjectHelper");
+const { getMarksPerQuestion } = require("../utils/marksHelper");
 
 const escapeRegex = (str) =>
   str ? String(str).replace(/[.*+?^${}()|[\]\\]/g, "\\$&") : "";
@@ -260,10 +261,11 @@ const generateAndSaveClassReport = async ({
     const questionDocs = await db
       .collection("questions")
       .find({ _id: { $in: questionIdQuery } })
-      .project({ _id: 1, questionCode: 1, quesCode: 1, questioncode: 1 })
+      .project({ _id: 1, questionCode: 1, quesCode: 1, questioncode: 1, questions: 1 })
       .toArray();
 
     const questionCodeMap = new Map();
+    const questionCountMap = new Map();
     questionDocs.forEach((q) => {
       const code = (
         q.questionCode ||
@@ -275,6 +277,9 @@ const generateAndSaveClassReport = async ({
         .trim();
       if (code) {
         questionCodeMap.set(q._id.toString(), code);
+      }
+      if (Array.isArray(q.questions) && q.questions.length > 0) {
+        questionCountMap.set(q._id.toString(), q.questions.length);
       }
     });
 
@@ -296,22 +301,30 @@ const generateAndSaveClassReport = async ({
       const questionCode =
         questionCodeMap.get(qId) || test.questionCode;
       const label = questionCode || test.title || `Test-${index + 1}`;
+      const questionCount = questionCountMap.get(qId) || 10;
+      const marksPerQuestion = getMarksPerQuestion({
+        category: test.category || cleanCategory,
+        cie: test.cie || cieValue,
+      });
 
       return {
         questionSetId: qId,
         label,
+        maxMarks: questionCount * marksPerQuestion,
       };
     });
 
-    // Deduplicate test columns by questionSetId
-    const seenQuestionSets = new Set();
-    const uniqueTestColumns = [];
+    // Deduplicate test columns by questionSetId (keep highest maxMarks if retest lacked cie)
+    const uniqueColumnMap = new Map();
     for (const col of testColumns) {
-      if (!seenQuestionSets.has(col.questionSetId)) {
-        seenQuestionSets.add(col.questionSetId);
-        uniqueTestColumns.push(col);
+      const existingCol = uniqueColumnMap.get(col.questionSetId);
+      if (!existingCol) {
+        uniqueColumnMap.set(col.questionSetId, col);
+      } else if (col.maxMarks > existingCol.maxMarks) {
+        existingCol.maxMarks = col.maxMarks;
       }
     }
+    const uniqueTestColumns = Array.from(uniqueColumnMap.values());
 
     // 3. Fetch student exam attempts
     const examFilter = {
@@ -410,8 +423,9 @@ const generateAndSaveClassReport = async ({
       uniqueTestColumns.map((col) => `<th>${col.label}</th>`).join("") +
       "<th>Total</th>";
 
-    const maxMarksPerTest = 10;
-    const maxTotalMarks = Math.max(uniqueTestColumns.length * maxMarksPerTest, 10);
+    const maxTotalMarks =
+      uniqueTestColumns.reduce((sum, col) => sum + (col.maxMarks || 10), 0) ||
+      10;
 
     const rows = studentRoster
       .map((student, index) => {

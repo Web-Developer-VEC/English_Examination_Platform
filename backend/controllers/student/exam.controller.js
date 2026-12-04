@@ -10,6 +10,7 @@ const {
   EXAM_END_MINUTES_IST,
 } = require("../../helper/ist_converter");
 const { getSubjectDetails } = require("../../utils/subjectHelper");
+const { getMarksPerQuestion } = require("../../utils/marksHelper");
 
 // =====================================================
 // SHUFFLE HELPERS (FISHER-YATES)
@@ -118,6 +119,18 @@ const startExam = async (req, res) => {
     const startTime = exam.startTime ? new Date(exam.startTime) : null;
 
     const endTime = exam.endTime ? new Date(exam.endTime) : null;
+
+    const secondsUntilScheduleEnd = endTime
+      ? Math.max(0, Math.floor((endTime.getTime() - now.getTime()) / 1000))
+      : null;
+
+    const capRemainingSeconds = (seconds) => {
+      let capped = Math.min(Math.max(0, Math.floor(Number(seconds || 0))), secondsUntil5pmIST);
+      if (secondsUntilScheduleEnd !== null) {
+        capped = Math.min(capped, secondsUntilScheduleEnd);
+      }
+      return Math.max(0, capped);
+    };
 
     if (exam.status === "Completed") {
       return res.status(403).json({
@@ -319,29 +332,6 @@ const startExam = async (req, res) => {
       (alreadyAttempted.status === true || alreadyAttempted.allowResume === true)
     ) {
       if (alreadyAttempted.allowResume === true) {
-        // Single-use resume: reset permission on both collections immediately upon starting
-        await db.collection("exam").updateOne(
-          { _id: alreadyAttempted._id },
-          {
-            $set: {
-              status: true,
-              result: "Pending",
-              allowResume: false,
-              lastResumedAt: new Date(),
-              updatedAt: new Date(),
-            },
-          }
-        );
-
-        await db.collection("students").updateOne(
-          { admissionNo: student.admissionNo },
-          {
-            $set: {
-              allowResume: false,
-            },
-          }
-        );
-
         const questionsToSend =
           Array.isArray(alreadyAttempted.questions) &&
           alreadyAttempted.questions.length > 0
@@ -374,10 +364,31 @@ const startExam = async (req, res) => {
           }
         }
 
-        // Cap remaining time so it does not exceed 5:00 PM IST
-        remainingSeconds = Math.max(
-          0,
-          Math.min(remainingSeconds, secondsUntil5pmIST)
+        // Cap remaining time by 5:00 PM IST and scheduled endTime before saving
+        remainingSeconds = capRemainingSeconds(remainingSeconds);
+
+        // Single-use resume: reset permission on both collections immediately upon starting
+        await db.collection("exam").updateOne(
+          { _id: alreadyAttempted._id },
+          {
+            $set: {
+              status: true,
+              result: "Pending",
+              allowResume: false,
+              timeRemaining: remainingSeconds,
+              lastResumedAt: new Date(),
+              updatedAt: new Date(),
+            },
+          }
+        );
+
+        await db.collection("students").updateOne(
+          { admissionNo: student.admissionNo },
+          {
+            $set: {
+              allowResume: false,
+            },
+          }
         );
 
         return res.status(200).json({
@@ -401,6 +412,7 @@ const startExam = async (req, res) => {
           timeRemaining: remainingSeconds,
           startedAt: alreadyAttempted.startedAt,
           endTime: endTime,
+          serverTime: now,
           totalQuestions: questionsToSend.length,
           audioUrl: questionSet.audioUrl || null,
           passage: questionSet.passage || alreadyAttempted.passage || null,
@@ -421,6 +433,10 @@ const startExam = async (req, res) => {
     // =====================================================
 
     const startedAt = new Date();
+    const marksPerQuestion = getMarksPerQuestion({
+      category: exam.category,
+      cie,
+    });
 
     const examAttempt = {
       testId: exam._id,
@@ -472,7 +488,7 @@ const startExam = async (req, res) => {
 
       obtainedMarks: 0,
 
-      totalMarks: questions.length,
+      totalMarks: questions.length * marksPerQuestion,
 
       percentage: 0,
 
@@ -487,10 +503,7 @@ const startExam = async (req, res) => {
       // false = exam submitted
       status: true,
 
-      timeRemaining: Math.max(
-        0,
-        Math.min(Number(exam.duration || 0) * 60, secondsUntil5pmIST)
-      ),
+      timeRemaining: capRemainingSeconds(Number(exam.duration || 0) * 60),
 
       timeSpent: 0,
 
@@ -543,14 +556,13 @@ const startExam = async (req, res) => {
         exam.subjectCode ||
         getSubjectDetails(exam.eligibility?.semester || student.semester).subjectCode,
 
-      timeRemaining: Math.max(
-        0,
-        Math.min(Number(exam.duration || 0) * 60, secondsUntil5pmIST)
-      ),
+      timeRemaining: capRemainingSeconds(Number(exam.duration || 0) * 60),
 
       startedAt: startedAt,
 
       endTime: endTime,
+
+      serverTime: now,
 
       totalQuestions: questions.length,
 
@@ -635,13 +647,28 @@ const submitExam = async (req, res) => {
       });
     }
 
-    if (examAttempt.status === false || examAttempt.result === "Malpractice") {
+    if (examAttempt.result === "Malpractice") {
       return res.status(403).json({
         success: false,
-        message:
-          examAttempt.result === "Malpractice"
-            ? "Examination closed due to malpractice."
-            : "You have already submitted this examination.",
+        message: "Examination closed due to malpractice.",
+        result: examAttempt.result,
+      });
+    }
+
+    if (examAttempt.status === false) {
+      if (examAttempt.autoSubmitted === true) {
+        return res.status(200).json({
+          success: true,
+          autoSubmitted: true,
+          message:
+            "Examination time ended and your answers were automatically submitted.",
+          data: examAttempt,
+        });
+      }
+
+      return res.status(403).json({
+        success: false,
+        message: "You have already submitted this examination.",
         result: examAttempt.result,
       });
     }
@@ -664,6 +691,10 @@ const submitExam = async (req, res) => {
     // Read Saved Answers
     // ----------------------------
     const answers = examAttempt.answers || [];
+    const marksPerQuestion = getMarksPerQuestion({
+      category: examAttempt.category || test.category,
+      cie: examAttempt.cie || test.cie,
+    });
 
     let obtainedMarks = 0;
     let correctAnswers = 0;
@@ -688,7 +719,7 @@ const submitExam = async (req, res) => {
       const isCorrect = studentAnswer === correctAnswer;
 
       if (isCorrect) {
-        obtainedMarks++;
+        obtainedMarks += marksPerQuestion;
         correctAnswers++;
       } else {
         wrongAnswers++;
@@ -700,7 +731,7 @@ const submitExam = async (req, res) => {
         options: question.options,
         studentAnswer,
         correctAnswer,
-        marks: isCorrect ? 1 : 0,
+        marks: isCorrect ? marksPerQuestion : 0,
       });
     }
 
@@ -708,7 +739,7 @@ const submitExam = async (req, res) => {
     // Result
     // ----------------------------
     const totalQuestions = questionSet.questions.length;
-    const totalMarks = totalQuestions;
+    const totalMarks = totalQuestions * marksPerQuestion;
 
     const percentage =
       totalMarks === 0

@@ -265,4 +265,72 @@ export function getSubjectDetails(semester) {
         semester: "Sem 2",
         semesterTitle: "Semester 2",
     };
-}
+}
+
+// =====================================================
+// Exam Timing Helpers
+// =====================================================
+export function formatEndTimeIST(endTime) {
+    if (!endTime) return null;
+    const d = new Date(endTime);
+    if (Number.isNaN(d.getTime())) return null;
+    return d.toLocaleTimeString("en-IN", {
+        timeZone: "Asia/Kolkata",
+        hour: "2-digit",
+        minute: "2-digit",
+        hour12: true,
+    });
+}
+
+export function getServerOffsetMs(examData) {
+    if (!examData?.serverTime) return 0;
+    const serverMs = new Date(examData.serverTime).getTime();
+    return Number.isFinite(serverMs) ? serverMs - Date.now() : 0;
+}
+
+export function isPastExamHoursIST(serverOffsetMs = 0) {
+    const istDate = new Date(
+        new Date(Date.now() + serverOffsetMs).toLocaleString("en-US", {
+            timeZone: "Asia/Kolkata",
+        })
+    );
+    const istMinutes = istDate.getHours() * 60 + istDate.getMinutes();
+    return istMinutes >= 1020 || istMinutes < 510;
+}
+
+export function resolveExamEndTimestamp(examData, savedState) {
+    const now = Date.now();
+    const serverOffsetMs = getServerOffsetMs(examData);
+
+    let initialSeconds;
+    if (
+        !examData?.resumed &&
+        savedState?.endTimestamp != null &&
+        Number.isFinite(Number(savedState.endTimestamp))
+    ) {
+        return Number(savedState.endTimestamp);
+    } else if (
+        !examData?.resumed &&
+        savedState?.timeRemaining != null &&
+        Number(savedState.timeRemaining) > 0
+    ) {
+        initialSeconds = Number(savedState.timeRemaining);
+    } else if (examData?.timeRemaining != null && Number(examData.timeRemaining) >= 0) {
+        initialSeconds = Number(examData.timeRemaining);
+    } else {
+        initialSeconds = Number(examData?.duration || 0) * 60;
+    }
+
+    let endTimestamp = now + initialSeconds * 1000;
+
+    if (examData?.endTime) {
+        const scheduleEndMs = new Date(examData.endTime).getTime();
+        if (Number.isFinite(scheduleEndMs)) {
+            const clientAlignedScheduleEnd = scheduleEndMs - serverOffsetMs;
+            endTimestamp = Math.min(endTimestamp, clientAlignedScheduleEnd);
+        }
+    }
+
+    return endTimestamp;
+}
+
