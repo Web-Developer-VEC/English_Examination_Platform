@@ -2406,3 +2406,62 @@
   outline: 2px solid #800000;
   outline-offset: 2px;
 }
+
+/* Scoped overrides so ProfileEdit.css .filter-grid rules cannot distort StudentDataUpload */
+.existing-filter-section .filter-grid {
+  display: grid;
+  grid-template-columns:
+    minmax(180px, 1fr)
+    minmax(240px, 1.4fr)
+    minmax(195px, 0.95fr)
+    auto;
+  gap: 14px;
+  margin-top: 0;
+  align-items: end;
+}
+
+.existing-filter-section .filter-field {
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+
+.existing-filter-section .filter-field button > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.existing-filter-section .view-students-button {
+  height: 48px;
+  padding: 0 22px;
+  margin: 0 0 14px 0;
+  align-self: end;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+@media (max-width: 1100px) {
+  .existing-filter-section .filter-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .existing-filter-section .view-students-button {
+    grid-column: span 2;
+    width: 100%;
+    margin: 0;
+  }
+}
+
+@media (max-width: 650px) {
+  .existing-filter-section .filter-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .existing-filter-section .view-students-button {
+    grid-column: span 1;
+  }
+}

@@ -264,6 +264,8 @@ const getNextAcademicYear = (academicYears) => {
 };
 
 const StudentProfileAccess = () => {
+  const [activeTab, setActiveTab] = useState("students");
+
   const [selectedBatch, setSelectedBatch] = useState("");
 
   const [selectedDepartment, setSelectedDepartment] = useState("");
@@ -1037,14 +1039,163 @@ const StudentProfileAccess = () => {
             </div>
 
             <div>
-              <h1>Student Profile Access</h1>
+              <h1>Admin Controls</h1>
 
               <p>
-                Control student Edit Profile access from one secure admin panel.
+                Manage student profile access, academic year, and examination
+                subjects.
               </p>
             </div>
           </div>
+
+          <div className="header-academic-year-widget">
+            {loadingAcademicYears ? (
+              <div className="academic-direct-loading header-academic-loading">
+                <span className="button-spinner" />
+                Loading academic year...
+              </div>
+            ) : !editingAcademicYear ? (
+              <div className="academic-direct-view header-academic-view">
+                <div className="academic-direct-left">
+                  <div className="academic-direct-icon">
+                    <CalendarDays size={19} />
+                  </div>
+
+                  <div className="academic-direct-content">
+                    <span className="academic-direct-label">
+                      Current Academic Year
+                    </span>
+
+                    <strong className="academic-direct-value">
+                      {newAcademicYear || "Not configured"}
+                    </strong>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  className="academic-direct-edit-button"
+                  onClick={() => {
+                    setEditingAcademicYear(true);
+                  }}
+                  disabled={addingAcademicYear}
+                  title="Edit academic year"
+                  aria-label="Edit academic year"
+                >
+                  <Pencil size={16} />
+                </button>
+              </div>
+            ) : (
+              <div className="academic-direct-edit header-academic-edit">
+                <div className="academic-direct-left">
+                  <div className="academic-direct-icon">
+                    <CalendarDays size={19} />
+                  </div>
+
+                  <div className="academic-direct-content">
+                    <span className="academic-direct-label">
+                      Edit Academic Year
+                    </span>
+
+                    <div className="academic-direct-input-wrapper">
+                      <input
+                        autoFocus
+                        type="text"
+                        value={newAcademicYear}
+                        placeholder="2026-2027"
+                        maxLength={9}
+                        inputMode="numeric"
+                        aria-label="Academic year"
+                        onChange={(event) => {
+                          const value = event.target.value.replace(
+                            /[^0-9-]/g,
+                            "",
+                          );
+
+                          setNewAcademicYear(value);
+                        }}
+                        onKeyDown={(event) => {
+                          if (event.key === "Enter") {
+                            handleAddAcademicYear();
+                          }
+
+                          if (event.key === "Escape") {
+                            setEditingAcademicYear(false);
+                            fetchAcademicYears();
+                          }
+                        }}
+                      />
+                    </div>
+
+                    <small>Format: YYYY-YYYY</small>
+                  </div>
+                </div>
+
+                <div className="academic-direct-actions">
+                  <button
+                    type="button"
+                    className="academic-direct-cancel"
+                    onClick={() => {
+                      setEditingAcademicYear(false);
+                      fetchAcademicYears();
+                    }}
+                    disabled={addingAcademicYear}
+                  >
+                    Cancel
+                  </button>
+
+                  <button
+                    type="button"
+                    className="academic-direct-update"
+                    disabled={addingAcademicYear || !newAcademicYear.trim()}
+                    onClick={handleAddAcademicYear}
+                  >
+                    {addingAcademicYear ? (
+                      <>
+                        <span className="button-spinner" />
+                        Updating...
+                      </>
+                    ) : (
+                      <>
+                        <CheckCircle2 size={15} />
+                        Update Academic Year
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
         </header>
+
+        <nav className="admin-controls-tabs" aria-label="Admin Controls Sections">
+          <button
+            type="button"
+            className={`admin-control-tab ${activeTab === "students" ? "active" : ""}`}
+            onClick={() => setActiveTab("students")}
+          >
+            <Users size={17} />
+            <span>Student Management</span>
+            {students.length > 0 && (
+              <span className="admin-tab-badge">{students.length}</span>
+            )}
+          </button>
+
+          <button
+            type="button"
+            className={`admin-control-tab ${activeTab === "subjects" ? "active" : ""}`}
+            onClick={() => setActiveTab("subjects")}
+          >
+            <BookOpen size={17} />
+            <span>Subject Management</span>
+            {subjectsList.length > 0 && (
+              <span className="admin-tab-badge">{subjectsList.length}</span>
+            )}
+          </button>
+        </nav>
+
+        {activeTab === "students" && (
+          <>
 
         <section className="access-card filter-card">
           <div className="section-heading">
@@ -1549,143 +1700,19 @@ const StudentProfileAccess = () => {
           )}
         </section>
 
-        <section className="access-card academic-card">
-          <div className="academic-header">
-            <div className="section-heading">
-              <div className="section-heading-icon academic-icon">
-                <CalendarDays size={19} />
-              </div>
+        <div className="security-footer">
+          <ShieldCheck size={16} />
 
-              <div>
-                <h2>Academic Year Management</h2>
-
-                <p>Update the current academic year used by the portal.</p>
-              </div>
-            </div>
-          </div>
-
-          <div className="academic-direct-edit">
-            {loadingAcademicYears ? (
-              <div className="academic-direct-loading">
-                <span className="button-spinner" />
-                Loading academic year...
-              </div>
-            ) : !editingAcademicYear ? (
-              <div className="academic-direct-view">
-                <div className="academic-direct-left">
-                  <div className="academic-direct-icon">
-                    <CalendarDays size={19} />
-                  </div>
-
-                  <div className="academic-direct-content">
-                    <span className="academic-direct-label">
-                      Current Academic Year
-                    </span>
-
-                    <strong className="academic-direct-value">
-                      {newAcademicYear || "Not configured"}
-                    </strong>
-                  </div>
-                </div>
-
-                <button
-                  type="button"
-                  className="academic-direct-edit-button"
-                  onClick={() => {
-                    setEditingAcademicYear(true);
-                  }}
-                  disabled={addingAcademicYear}
-                  title="Edit academic year"
-                  aria-label="Edit academic year"
-                >
-                  <Pencil size={16} />
-                </button>
-              </div>
-            ) : (
-              <div className="academic-direct-edit">
-                <div className="academic-direct-left">
-                  <div className="academic-direct-icon">
-                    <CalendarDays size={19} />
-                  </div>
-
-                  <div className="academic-direct-content">
-                    <span className="academic-direct-label">
-                      Edit Academic Year
-                    </span>
-
-                    <div className="academic-direct-input-wrapper">
-                      <input
-                        autoFocus
-                        type="text"
-                        value={newAcademicYear}
-                        placeholder="2026-2027"
-                        maxLength={9}
-                        inputMode="numeric"
-                        aria-label="Academic year"
-                        onChange={(event) => {
-                          const value = event.target.value.replace(
-                            /[^0-9-]/g,
-                            "",
-                          );
-
-                          setNewAcademicYear(value);
-                        }}
-                        onKeyDown={(event) => {
-                          if (event.key === "Enter") {
-                            handleAddAcademicYear();
-                          }
-
-                          if (event.key === "Escape") {
-                            setEditingAcademicYear(false);
-                            fetchAcademicYears();
-                          }
-                        }}
-                      />
-                    </div>
-
-                    <small>Format: YYYY-YYYY</small>
-                  </div>
-                </div>
-
-                <div className="academic-direct-actions">
-                  <button
-                    type="button"
-                    className="academic-direct-cancel"
-                    onClick={() => {
-                      setEditingAcademicYear(false);
-                      fetchAcademicYears();
-                    }}
-                    disabled={addingAcademicYear}
-                  >
-                    Cancel
-                  </button>
-
-                  <button
-                    type="button"
-                    className="academic-direct-update"
-                    disabled={addingAcademicYear || !newAcademicYear.trim()}
-                    onClick={handleAddAcademicYear}
-                  >
-                    {addingAcademicYear ? (
-                      <>
-                        <span className="button-spinner" />
-                        Updating...
-                      </>
-                    ) : (
-                      <>
-                        <CheckCircle2 size={15} />
-                        Update Academic Year
-                      </>
-                    )}
-                  </button>
-                </div>
-              </div>
-            )}
-          </div>
-        </section>
+          <span>
+            Only administrators can change student profile access permissions.
+          </span>
+        </div>
+          </>
+        )}
 
         {/* SUBJECT MANAGEMENT SECTION */}
-        <section className="access-card academic-card subject-card-section" style={{ marginTop: "24px" }}>
+        {activeTab === "subjects" && (
+        <section className="access-card academic-card subject-card-section">
           <div className="academic-header">
             <div className="section-heading">
               <div className="section-heading-icon subject-icon">
@@ -1858,14 +1885,7 @@ const StudentProfileAccess = () => {
             )}
           </div>
         </section>
-
-        <div className="security-footer">
-          <ShieldCheck size={16} />
-
-          <span>
-            Only administrators can change student profile access permissions.
-          </span>
-        </div>
+        )}
       </div>
 
       {/* EDIT TYPE SELECTION MODAL */}
