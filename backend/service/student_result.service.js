@@ -1280,7 +1280,25 @@ ${questionHTML}
     // PUPPETEER
     // ====================================================
 
+    const resolveExecutablePath = () => {
+      if (process.env.PUPPETEER_EXECUTABLE_PATH) {
+        return process.env.PUPPETEER_EXECUTABLE_PATH;
+      }
+      try {
+        const bundled = puppeteer.executablePath();
+        if (bundled && fs.existsSync(bundled)) return bundled;
+      } catch (_) {}
+      const candidates = [
+        "/usr/bin/google-chrome",
+        "/usr/bin/chromium",
+        "/usr/bin/chromium-browser",
+      ];
+      return candidates.find((p) => fs.existsSync(p));
+    };
+
+    const executablePath = resolveExecutablePath();
      browser = await puppeteer.launch({
+        ...(executablePath ? { executablePath } : {}),
         headless: "new",
         args: [
             "--no-sandbox",

@@ -79,12 +79,14 @@ const scheduleExam = async (req, res) => {
       !semester ||
       !duration ||
       !department ||
-      !section
+      (normalizedCategory !== "university" && !section)
     ) {
       return res.status(400).json({
         success: false,
         message:
-          "questionSetId, batch, academicYear, semester, duration, department and section are required.",
+          normalizedCategory === "university"
+            ? "questionSetId, batch, academicYear, semester, duration and department are required."
+            : "questionSetId, batch, academicYear, semester, duration, department and section are required.",
       });
     }
 
@@ -296,10 +298,13 @@ const scheduleExam = async (req, res) => {
       }
     }
 
-    const normalizedSection = String(section).trim().toUpperCase();
+    const isUniversity = normalizedCategory === "university";
+    const normalizedSection = isUniversity
+      ? "ALL"
+      : String(section).trim().toUpperCase();
     const allowedSections = ["A", "B", "C", "D"];
 
-    if (!allowedSections.includes(normalizedSection)) {
+    if (!isUniversity && !allowedSections.includes(normalizedSection)) {
       return res.status(400).json({
         success: false,
         message: "Section must be A, B, C or D.",
@@ -314,20 +319,23 @@ const scheduleExam = async (req, res) => {
           classes: {
             $elemMatch: {
               dept: String(department).trim(),
-              sec: normalizedSection,
+              ...(isUniversity ? {} : { sec: normalizedSection }),
             },
           },
         },
       },
     });
 
-    if (!assignedFaculty) {
+    if (!assignedFaculty && !isUniversity) {
       return res.status(400).json({
         success: false,
         message:
           "Cannot schedule exam: No staff member is currently assigned to this batch, department, and section.",
       });
     }
+
+    const inchargeStaffName =
+      assignedFaculty?.name || req.user?.name || req.user?.username || "Admin";
 
     let finalAdmissionNos = Array.isArray(admissionNo) ? [...admissionNo] : [];
     if (
@@ -360,7 +368,7 @@ const scheduleExam = async (req, res) => {
         "eligibility.batch": String(batch).trim(),
         "eligibility.academicYear": normalizedAcademicYear,
         "eligibility.semester": normalizedSemester,
-        "eligibility.section": normalizedSection,
+        ...(isUniversity ? {} : { "eligibility.section": normalizedSection }),
         "eligibility.admissionNo": { $in: finalAdmissionNos },
         status: { $ne: "Cancelled" },
       };
@@ -400,7 +408,7 @@ const scheduleExam = async (req, res) => {
         "eligibility.batch": String(batch).trim(),
         "eligibility.academicYear": normalizedAcademicYear,
         "eligibility.semester": normalizedSemester,
-        "eligibility.section": normalizedSection,
+        ...(isUniversity ? {} : { "eligibility.section": normalizedSection }),
         status: { $ne: "Cancelled" },
       };
 
@@ -464,7 +472,7 @@ const scheduleExam = async (req, res) => {
       questionSetId: questionObjectId,
       subjectName: finalSubjectName,
       subjectCode: finalSubjectCode,
-      inchargeStaff: assignedFaculty.name,
+      inchargeStaff: inchargeStaffName,
       eligibility: {
         department: String(department).trim(),
         batch: String(batch).trim(),

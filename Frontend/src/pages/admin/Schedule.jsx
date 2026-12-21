@@ -110,6 +110,7 @@ function SearchableSelect({
   detailsMap,
   onChange,
   placeholder,
+  useRegisterNo = false,
 }) {
   const [isOpen, setIsOpen] = useState(false);
   const [search, setSearch] = useState("");
@@ -125,13 +126,19 @@ function SearchableSelect({
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, []);
 
+  const getDisplayId = (no, d) => {
+    if (!useRegisterNo) return no;
+    const reg = String(d?.registerNo || "").trim();
+    return reg ? reg : `No RegNo (${no})`;
+  };
+
   const filteredOptions = useMemo(() => {
     if (!search.trim()) return options;
     const lowerSearch = search.toLowerCase();
     return options.filter((no) => {
       const details = detailsMap.get(no);
       const searchString = details
-        ? `${no} ${details.name}`.toLowerCase()
+        ? `${no} ${details.registerNo || ""} ${details.name || ""}`.toLowerCase()
         : no.toLowerCase();
       return searchString.includes(lowerSearch);
     });
@@ -140,7 +147,7 @@ function SearchableSelect({
   const details = value ? detailsMap.get(value) : null;
   const displayValue = value
     ? details
-      ? `${value} - ${details.name}`
+      ? `${getDisplayId(value, details)} - ${details.name}`
       : value
     : "";
 
@@ -186,7 +193,7 @@ function SearchableSelect({
             ) : (
               filteredOptions.map((no) => {
                 const d = detailsMap.get(no);
-                const label = d ? `${no} - ${d.name}` : no;
+                const label = d ? `${getDisplayId(no, d)} - ${d.name}` : no;
                 return (
                   <button
                     key={no}
@@ -612,16 +619,34 @@ export default function Schedule() {
     }
   }, [academicYear, BATCH_OPTIONS, batch]);
 
+  const isUniversityCategory = category === "University";
+
   const DEPT_SECTION_OPTIONS = useMemo(() => {
-    return scheduleData.batchDepartmentSections
-      .filter((c) => !batch || c.batch === batch)
-      .map((c) => ({
-        key: `${c.department}__${c.section}`,
-        dept: c.department,
-        section: c.section,
-        label: `${c.department} - Section ${c.section}`,
-      }));
-  }, [scheduleData.batchDepartmentSections, batch]);
+    const filtered = scheduleData.batchDepartmentSections.filter(
+      (c) => !batch || c.batch === batch,
+    );
+    if (isUniversityCategory) {
+      const deptMap = new Map();
+      filtered.forEach((c) => {
+        const dept = String(c.department || "").trim();
+        if (dept && !deptMap.has(dept)) {
+          deptMap.set(dept, {
+            key: `${dept}__ALL`,
+            dept,
+            section: "ALL",
+            label: dept,
+          });
+        }
+      });
+      return [...deptMap.values()];
+    }
+    return filtered.map((c) => ({
+      key: `${c.department}__${c.section}`,
+      dept: c.department,
+      section: c.section,
+      label: `${c.department} - Section ${c.section}`,
+    }));
+  }, [scheduleData.batchDepartmentSections, batch, isUniversityCategory]);
 
   // Gets the exact ordered array of usernames directly out of the matched sections
   const ADMISSION_NO_OPTIONS = useMemo(() => {
@@ -632,14 +657,46 @@ export default function Schedule() {
         String(item.batch || "").trim() === String(batch || "").trim() &&
         selectedCombos.some((comboKey) => {
           const [d, s] = comboKey.split("__");
-          return (
+          const deptMatch =
             String(item.department || "").trim().toLowerCase() ===
-              String(d || "").trim().toLowerCase() &&
+            String(d || "").trim().toLowerCase();
+          if (isUniversityCategory || s === "ALL") {
+            return deptMatch;
+          }
+          return (
+            deptMatch &&
             String(item.section || "").trim().toUpperCase() ===
               String(s || "").trim().toUpperCase()
           );
         }),
     );
+
+    if (isUniversityCategory) {
+      const uniqueStudents = new Map();
+      selectedOptions.forEach((item) => {
+        (item.students || []).forEach((s) => {
+          const id = typeof s === "object" ? s.username || s.admissionNo : s;
+          if (id && !uniqueStudents.has(id)) {
+            uniqueStudents.set(id, typeof s === "object" ? s : { admissionNo: id });
+          }
+        });
+      });
+
+      return [...uniqueStudents.entries()]
+        .sort(([idA, stuA], [idB, stuB]) => {
+          const regA = String(stuA?.registerNo || "").trim();
+          const regB = String(stuB?.registerNo || "").trim();
+          if (regA && !regB) return -1;
+          if (!regA && regB) return 1;
+          if (regA && regB) {
+            return regA.localeCompare(regB, undefined, { numeric: true });
+          }
+          return String(idA).localeCompare(String(idB), undefined, {
+            numeric: true,
+          });
+        })
+        .map(([id]) => id);
+    }
 
     const admissionNumbers = selectedOptions.flatMap((item) =>
       (item.students || []).map((s) =>
@@ -648,9 +705,14 @@ export default function Schedule() {
     );
 
     return [...new Set(admissionNumbers.filter(Boolean))];
-  }, [scheduleData.batchDepartmentSections, batch, selectedCombos]);
+  }, [
+    scheduleData.batchDepartmentSections,
+    batch,
+    selectedCombos,
+    isUniversityCategory,
+  ]);
 
-  // Lookup map to quickly get name and gender based on a username
+  // Lookup map to quickly get name, registerNo, and gender based on a username
   const ADMISSION_DETAILS = useMemo(() => {
     const map = new Map();
     scheduleData.batchDepartmentSections.forEach((item) => {
@@ -666,7 +728,7 @@ export default function Schedule() {
     return map;
   }, [scheduleData.batchDepartmentSections]);
 
-  // Filter admission options based on search text (searches both number and name)
+  // Filter admission options based on search text (searches number, registerNo, and name)
   const filteredAdmissionOptions = useMemo(() => {
     if (!admissionSearch.trim()) return ADMISSION_NO_OPTIONS;
 
@@ -674,7 +736,7 @@ export default function Schedule() {
     return ADMISSION_NO_OPTIONS.filter((no) => {
       const details = ADMISSION_DETAILS.get(no);
       const searchString = details
-        ? `${no} ${details.name}`.toLowerCase()
+        ? `${no} ${details.registerNo || ""} ${details.name || ""}`.toLowerCase()
         : no.toLowerCase();
       return searchString.includes(lowerSearch);
     });
@@ -1146,16 +1208,24 @@ export default function Schedule() {
 
     const results = await Promise.allSettled(
       combosToSubmit.map((combo) => {
-        // If multiple combos are selected, filter admission numbers to this section
+        // If multiple combos are selected, filter admission numbers to this department/section
         const comboStudents = scheduleData.batchDepartmentSections
-          .filter(
-            (item) =>
-              String(item.batch || "").trim() === String(batch || "").trim() &&
+          .filter((item) => {
+            const batchMatch =
+              String(item.batch || "").trim() === String(batch || "").trim();
+            const deptMatch =
               String(item.department || "").trim().toLowerCase() ===
-                String(combo.dept || "").trim().toLowerCase() &&
+              String(combo.dept || "").trim().toLowerCase();
+            if (isUniversityCategory || combo.section === "ALL") {
+              return batchMatch && deptMatch;
+            }
+            return (
+              batchMatch &&
+              deptMatch &&
               String(item.section || "").trim().toUpperCase() ===
-                String(combo.section || "").trim().toUpperCase(),
-          )
+                String(combo.section || "").trim().toUpperCase()
+            );
+          })
           .flatMap((item) =>
             (item.students || []).map((s) =>
               typeof s === "object" ? (s.username || s.admissionNo) : s,
@@ -1225,14 +1295,16 @@ export default function Schedule() {
           : category === "University"
             ? "University exam scheduled"
             : "Exam scheduled";
+      const unitLabel = isUniversityCategory ? "department" : "section";
       toast.success(
-        `${verb} for ${successCount} section${successCount > 1 ? "s" : ""}.`,
+        `${verb} for ${successCount} ${unitLabel}${successCount > 1 ? "s" : ""}.`,
       );
       resetFormFields();
     } else {
       if (successCount > 0) {
+        const unitLabel = isUniversityCategory ? "department" : "section";
         toast.success(
-          `${successCount} section${successCount > 1 ? "s" : ""} scheduled successfully.`,
+          `${successCount} ${unitLabel}${successCount > 1 ? "s" : ""} scheduled successfully.`,
         );
       }
       setErrorMessage(
@@ -1412,7 +1484,9 @@ export default function Schedule() {
                   >
                     {selectedCombos.length
                       ? `${selectedCombos.length} Selected`
-                      : "Select branch & section"}
+                      : isUniversityCategory
+                        ? "Select branch"
+                        : "Select branch & section"}
                   </span>
                   <span className={dropdownArrowClasses(isPickerOpen)}>
                     {isPickerOpen ? (
@@ -1498,7 +1572,9 @@ export default function Schedule() {
               {/* Admission Number (for Retest and University) */}
               {(category === "Retest" || category === "University") && (
                 <div ref={admissionPickerRef} className="relative">
-                  <label className={labelClasses}>Admission Number</label>
+                  <label className={labelClasses}>
+                    {isUniversityCategory ? "Register Number" : "Admission Number"}
+                  </label>
                   <button
                     type="button"
                     onClick={() => setIsAdmissionPickerOpen((prev) => !prev)}
@@ -1521,7 +1597,9 @@ export default function Schedule() {
                     >
                       {selectedAdmissionNos.length
                         ? `${selectedAdmissionNos.length} Selected`
-                        : "Select admission number(s)"}
+                        : isUniversityCategory
+                          ? "Select register number(s)"
+                          : "Select admission number(s)"}
                     </span>
                     <span className={dropdownArrowClasses(isAdmissionPickerOpen)}>
                       {isAdmissionPickerOpen ? (
@@ -1547,6 +1625,7 @@ export default function Schedule() {
                               detailsMap={ADMISSION_DETAILS}
                               onChange={setRangeFrom}
                               placeholder="From"
+                              useRegisterNo={isUniversityCategory}
                             />
                           </div>
                           <span className="shrink-0 text-xs font-semibold text-[#9CA3AF]">
@@ -1559,6 +1638,7 @@ export default function Schedule() {
                               detailsMap={ADMISSION_DETAILS}
                               onChange={setRangeTo}
                               placeholder="To"
+                              useRegisterNo={isUniversityCategory}
                             />
                           </div>
                         </div>
@@ -1615,9 +1695,13 @@ export default function Schedule() {
                         ) : (
                           filteredAdmissionOptions.map((no) => {
                             const details = ADMISSION_DETAILS.get(no);
-                            const label = details
-                              ? `${no} - ${details.name} (${details.gender})`
+                            const displayId = isUniversityCategory
+                              ? String(details?.registerNo || "").trim() ||
+                                `No RegNo (${no})`
                               : no;
+                            const label = details
+                              ? `${displayId} - ${details.name} (${details.gender})`
+                              : displayId;
 
                             return (
                               <label
@@ -1666,8 +1750,13 @@ export default function Schedule() {
                           : selectedAdmissionNos.slice(0, 4)
                         ).map((no) => {
                           const details = ADMISSION_DETAILS.get(no);
-
-                          const label = details ? `${no} - ${details.name}` : no;
+                          const displayId = isUniversityCategory
+                            ? String(details?.registerNo || "").trim() ||
+                              `No RegNo (${no})`
+                            : no;
+                          const label = details
+                            ? `${displayId} - ${details.name}`
+                            : displayId;
 
                           return (
                             <div

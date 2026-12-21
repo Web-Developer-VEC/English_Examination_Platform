@@ -184,7 +184,14 @@ const login = async (req, res) => {
         return false;
       };
 
-      if (!isDobMatch(inputPass, studentDob)) {
+      const storedPass = String(user.password ?? "").trim();
+      const isPasswordMatch =
+        Boolean(storedPass) &&
+        (storedPass.startsWith("$2")
+          ? await bcrypt.compare(inputPass, storedPass)
+          : inputPass === storedPass);
+
+      if (!isPasswordMatch && !isDobMatch(inputPass, studentDob)) {
         return res.status(401).json({
           success: false,
           message: "Incorrect Password",

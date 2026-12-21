@@ -6,7 +6,7 @@
 
     <style>
         @page {
-            size: A4 landscape;
+            size: A4 portrait;
             margin: 15mm;
         }
 
@@ -65,15 +65,15 @@
 
         .filters {
             display: grid;
-            grid-template-columns: 18% 38% 16% 28%;
-            row-gap: 9px;
-            column-gap: 16px;
-            margin-bottom: 20px;
+            grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr);
+            row-gap: 8px;
+            column-gap: 20px;
+            margin-bottom: 18px;
             padding: 10px 14px;
             border: 1px solid #444;
             background: #fafafa;
             border-radius: 4px;
-            font-size: 12px;
+            font-size: 11.5px;
             line-height: 1.4;
         }
 
@@ -93,7 +93,7 @@
 
         .filter-value {
             color: #222;
-            word-break: normal;
+            word-break: break-word;
         }
 
         table {

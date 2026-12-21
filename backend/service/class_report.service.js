@@ -80,6 +80,12 @@ const generateAndSaveClassReport = async ({
         : "normal";
 
     const isUniversityReport = cleanCategory === "university";
+    const filterSec =
+      !isUniversityReport &&
+      cleanSec &&
+      cleanSec.toUpperCase() !== "ALL"
+        ? cleanSec
+        : null;
 
     const isCieReport =
       !isUniversityReport &&
@@ -103,9 +109,9 @@ const generateAndSaveClassReport = async ({
         $regex: new RegExp(`^${escapeRegex(cleanDept)}$`, "i"),
       };
     }
-    if (cleanSec) {
+    if (filterSec) {
       studentFilter.section = {
-        $regex: new RegExp(`^${escapeRegex(cleanSec)}$`, "i"),
+        $regex: new RegExp(`^${escapeRegex(filterSec)}$`, "i"),
       };
     }
 
@@ -127,9 +133,28 @@ const generateAndSaveClassReport = async ({
       throw new Error("No students found for the given class filters.");
     }
 
-    const useRegisterNo = studentRoster.every(
-      (student) => String(student.registerNo ?? "").trim().length > 0,
-    );
+    if (isUniversityReport) {
+      studentRoster.sort((a, b) => {
+        const regA = String(a.registerNo ?? "").trim();
+        const regB = String(b.registerNo ?? "").trim();
+        if (regA && !regB) return -1;
+        if (!regA && regB) return 1;
+        if (regA && regB) {
+          return regA.localeCompare(regB, undefined, { numeric: true });
+        }
+        return String(a.admissionNo || "").localeCompare(
+          String(b.admissionNo || ""),
+          undefined,
+          { numeric: true },
+        );
+      });
+    }
+
+    const useRegisterNo =
+      isUniversityReport ||
+      studentRoster.every(
+        (student) => String(student.registerNo ?? "").trim().length > 0,
+      );
 
     // 2. Fetch scheduled tests from "schedule" collection
     const scheduleFilter = {
@@ -145,9 +170,9 @@ const generateAndSaveClassReport = async ({
         $regex: new RegExp(`^${escapeRegex(cleanDept)}$`, "i"),
       };
     }
-    if (cleanSec) {
+    if (filterSec) {
       scheduleFilter["eligibility.section"] = {
-        $regex: new RegExp(`^${escapeRegex(cleanSec)}$`, "i"),
+        $regex: new RegExp(`^${escapeRegex(filterSec)}$`, "i"),
       };
     }
     if (cleanSem) {
@@ -310,6 +335,7 @@ const generateAndSaveClassReport = async ({
       return {
         questionSetId: qId,
         label,
+        testcode: test.testcode || null,
         maxMarks: questionCount * marksPerQuestion,
       };
     });
@@ -320,8 +346,13 @@ const generateAndSaveClassReport = async ({
       const existingCol = uniqueColumnMap.get(col.questionSetId);
       if (!existingCol) {
         uniqueColumnMap.set(col.questionSetId, col);
-      } else if (col.maxMarks > existingCol.maxMarks) {
-        existingCol.maxMarks = col.maxMarks;
+      } else {
+        if (col.maxMarks > existingCol.maxMarks) {
+          existingCol.maxMarks = col.maxMarks;
+        }
+        if (!existingCol.testcode && col.testcode) {
+          existingCol.testcode = col.testcode;
+        }
       }
     }
     const uniqueTestColumns = Array.from(uniqueColumnMap.values());
@@ -343,9 +374,9 @@ const generateAndSaveClassReport = async ({
         $regex: new RegExp(`^${escapeRegex(cleanDept)}$`, "i"),
       };
     }
-    if (cleanSec) {
+    if (filterSec) {
       examFilter.section = {
-        $regex: new RegExp(`^${escapeRegex(cleanSec)}$`, "i"),
+        $regex: new RegExp(`^${escapeRegex(filterSec)}$`, "i"),
       };
     }
 
@@ -420,8 +451,13 @@ const generateAndSaveClassReport = async ({
 
     // 4. Generate HTML table headers and rows
     const extraHeaderCells =
-      uniqueTestColumns.map((col) => `<th>${col.label}</th>`).join("") +
-      "<th>Total</th>";
+      uniqueTestColumns
+        .map((col) =>
+          col.testcode
+            ? `<th>${col.label}<br/><span style="font-size:10px;font-weight:normal;">(TC: ${col.testcode})</span></th>`
+            : `<th>${col.label}</th>`,
+        )
+        .join("") + "<th>Total</th>";
 
     const maxTotalMarks =
       uniqueTestColumns.reduce((sum, col) => sum + (col.maxMarks || 10), 0) ||
@@ -485,10 +521,14 @@ const generateAndSaveClassReport = async ({
 
         const totalDisplay = hasAttempt ? `${total}/${maxTotalMarks}` : "AB";
 
+        const studentIdCell = useRegisterNo
+          ? String(student.registerNo ?? "").trim() || student.admissionNo || "-"
+          : student.admissionNo || "-";
+
         return `
           <tr>
             <td>${index + 1}</td>
-            <td>${useRegisterNo ? student.registerNo : student.admissionNo || "-"}</td>
+            <td>${studentIdCell}</td>
             <td class="name">${student.name || "-"}</td>
             ${marksCells}
             <td>${totalDisplay}</td>
@@ -525,7 +565,7 @@ const generateAndSaveClassReport = async ({
 
     const batchValue = cleanBatch || "All";
     const departmentValue = cleanDept || "All";
-    const sectionValue = cleanSec || "All";
+    const sectionValue = isUniversityReport ? "All" : cleanSec || "All";
     const academicYearValue = academicYear || "All";
     const semesterValue = cleanSem
       ? cleanSem.charAt(0).toUpperCase() + cleanSem.slice(1)
@@ -575,7 +615,25 @@ const generateAndSaveClassReport = async ({
       .replace("{{SIGN_RIGHT_LABEL}}", signRightLabel);
 
     // 7. Launch Puppeteer and generate PDF
+    const resolveExecutablePath = () => {
+      if (process.env.PUPPETEER_EXECUTABLE_PATH) {
+        return process.env.PUPPETEER_EXECUTABLE_PATH;
+      }
+      try {
+        const bundled = puppeteer.executablePath();
+        if (bundled && fs.existsSync(bundled)) return bundled;
+      } catch (_) {}
+      const candidates = [
+        "/usr/bin/google-chrome",
+        "/usr/bin/chromium",
+        "/usr/bin/chromium-browser",
+      ];
+      return candidates.find((p) => fs.existsSync(p));
+    };
+
+    const executablePath = resolveExecutablePath();
     browser = await puppeteer.launch({
+      ...(executablePath ? { executablePath } : {}),
       headless: "new",
       args: [
         "--no-sandbox",
@@ -589,7 +647,7 @@ const generateAndSaveClassReport = async ({
 
     const pdf = await page.pdf({
       format: "A4",
-      landscape: true,
+      landscape: false,
       printBackground: true,
       margin: {
         top: "15mm",
@@ -606,13 +664,15 @@ const generateAndSaveClassReport = async ({
     // reports/<category>/<batch>/<deptShort>/Sec-<section>/
     const deptShort = getDepartmentShortCode(departmentValue);
 
-    const subfolderPath = [
-      "reports",
-      (cleanCategory || "exam").toLowerCase(),
-      batchValue,
-      deptShort,
-      `Sec-${sectionValue}`,
-    ].join("/");
+    const subfolderPath = isUniversityReport
+      ? ["reports", "university", batchValue, deptShort].join("/")
+      : [
+          "reports",
+          (cleanCategory || "exam").toLowerCase(),
+          batchValue,
+          deptShort,
+          `Sec-${sectionValue}`,
+        ].join("/");
 
     // Fixed CIE-specific filename: All 4 tests of the same CIE update the exact same file path
     const stableFilename = isUniversityReport
@@ -631,10 +691,11 @@ const generateAndSaveClassReport = async ({
     );
 
     // 9. Store / Upsert in "result" collection
+    const storedSection = isUniversityReport ? "ALL" : cleanSec;
     const filter = {
       batch: { $regex: new RegExp(`^${escapeRegex(cleanBatch)}$`, "i") },
       department: { $regex: new RegExp(`^${escapeRegex(cleanDept)}$`, "i") },
-      section: { $regex: new RegExp(`^${escapeRegex(cleanSec)}$`, "i") },
+      section: { $regex: new RegExp(`^${escapeRegex(storedSection)}$`, "i") },
       category: { $regex: new RegExp(`^${escapeRegex(cleanCategory)}$`, "i") },
     };
 
@@ -651,7 +712,7 @@ const generateAndSaveClassReport = async ({
     const resultDocument = {
       batch: cleanBatch,
       department: cleanDept,
-      section: cleanSec,
+      section: storedSection,
       semester: cleanSem,
       subjectCode,
       subjectName,
@@ -771,6 +832,7 @@ const getStoredClassReport = async ({
   const cleanCategory = category ? String(category).trim().toLowerCase() : "normal";
 
   const isUniversity = cleanCategory === "university";
+  const effectiveSec = isUniversity ? "ALL" : cleanSec;
   const isCie =
     !isUniversity &&
     cie &&
@@ -782,7 +844,7 @@ const getStoredClassReport = async ({
   const query = {
     batch: { $regex: new RegExp(`^${escapeRegex(cleanBatch)}$`, "i") },
     department: { $regex: new RegExp(`^${escapeRegex(cleanDept)}$`, "i") },
-    section: { $regex: new RegExp(`^${escapeRegex(cleanSec)}$`, "i") },
+    section: { $regex: new RegExp(`^${escapeRegex(effectiveSec)}$`, "i") },
     category: { $regex: new RegExp(`^${escapeRegex(cleanCategory)}$`, "i") },
   };
 
@@ -824,6 +886,8 @@ const countAvailableTestsForClass = async ({
       ? category.trim().toLowerCase()
       : "normal";
   const isUniv = cleanCategory === "university";
+  const filterSec =
+    !isUniv && cleanSec && cleanSec.toUpperCase() !== "ALL" ? cleanSec : null;
   const isCie =
     !isUniv &&
     cie &&
@@ -844,9 +908,9 @@ const countAvailableTestsForClass = async ({
       $regex: new RegExp(`^${escapeRegex(cleanDept)}$`, "i"),
     };
   }
-  if (cleanSec) {
+  if (filterSec) {
     scheduleFilter["eligibility.section"] = {
-      $regex: new RegExp(`^${escapeRegex(cleanSec)}$`, "i"),
+      $regex: new RegExp(`^${escapeRegex(filterSec)}$`, "i"),
     };
   }
   if (cleanSem) {
@@ -943,6 +1007,8 @@ const checkNewTestAssignedAfterReport = async ({
       ? category.trim().toLowerCase()
       : "normal";
   const isUniv = cleanCategory === "university";
+  const filterSec =
+    !isUniv && cleanSec && cleanSec.toUpperCase() !== "ALL" ? cleanSec : null;
   const isCie =
     !isUniv &&
     cie &&
@@ -963,9 +1029,9 @@ const checkNewTestAssignedAfterReport = async ({
       $regex: new RegExp(`^${escapeRegex(cleanDept)}$`, "i"),
     };
   }
-  if (cleanSec) {
+  if (filterSec) {
     scheduleFilter["eligibility.section"] = {
-      $regex: new RegExp(`^${escapeRegex(cleanSec)}$`, "i"),
+      $regex: new RegExp(`^${escapeRegex(filterSec)}$`, "i"),
     };
   }
   if (cleanSem) {
@@ -1057,8 +1123,8 @@ const checkNewTestAssignedAfterReport = async ({
   if (cleanDept) {
     examFilter.department = { $regex: new RegExp(`^${escapeRegex(cleanDept)}$`, "i") };
   }
-  if (cleanSec) {
-    examFilter.section = { $regex: new RegExp(`^${escapeRegex(cleanSec)}$`, "i") };
+  if (filterSec) {
+    examFilter.section = { $regex: new RegExp(`^${escapeRegex(filterSec)}$`, "i") };
   }
 
   const newExamSubmission = await db.collection("exam").findOne(examFilter);
@@ -1098,6 +1164,8 @@ const isAnyExamOngoingForClass = async ({
       : "normal";
 
   const isUniv = cleanCategory === "university";
+  const filterSec =
+    !isUniv && cleanSec && cleanSec.toUpperCase() !== "ALL" ? cleanSec : null;
   const isCie =
     !isUniv &&
     cie &&
@@ -1129,9 +1197,9 @@ const isAnyExamOngoingForClass = async ({
       $regex: new RegExp(`^${escapeRegex(cleanDept)}$`, "i"),
     };
   }
-  if (cleanSec) {
+  if (filterSec) {
     scheduleFilter["eligibility.section"] = {
-      $regex: new RegExp(`^${escapeRegex(cleanSec)}$`, "i"),
+      $regex: new RegExp(`^${escapeRegex(filterSec)}$`, "i"),
     };
   }
   if (cleanSem) {
@@ -1211,9 +1279,9 @@ const isAnyExamOngoingForClass = async ({
       $regex: new RegExp(`^${escapeRegex(cleanDept)}$`, "i"),
     };
   }
-  if (cleanSec) {
+  if (filterSec) {
     activeExamFilter.section = {
-      $regex: new RegExp(`^${escapeRegex(cleanSec)}$`, "i"),
+      $regex: new RegExp(`^${escapeRegex(filterSec)}$`, "i"),
     };
   }
   if (isUniv) {
@@ -1265,6 +1333,8 @@ const hasUnrecordedCompleteTest = async ({
       : "normal";
 
   const isUniv = cleanCategory === "university";
+  const filterSec =
+    !isUniv && cleanSec && cleanSec.toUpperCase() !== "ALL" ? cleanSec : null;
   const isCie =
     !isUniv &&
     cie &&
@@ -1286,9 +1356,9 @@ const hasUnrecordedCompleteTest = async ({
       $regex: new RegExp(`^${escapeRegex(cleanDept)}$`, "i"),
     };
   }
-  if (cleanSec) {
+  if (filterSec) {
     completedFilter["eligibility.section"] = {
-      $regex: new RegExp(`^${escapeRegex(cleanSec)}$`, "i"),
+      $regex: new RegExp(`^${escapeRegex(filterSec)}$`, "i"),
     };
   }
   if (cleanSem) {
@@ -1399,8 +1469,8 @@ const hasUnrecordedCompleteTest = async ({
   if (cleanDept) {
     examFilter.department = { $regex: new RegExp(`^${escapeRegex(cleanDept)}$`, "i") };
   }
-  if (cleanSec) {
-    examFilter.section = { $regex: new RegExp(`^${escapeRegex(cleanSec)}$`, "i") };
+  if (filterSec) {
+    examFilter.section = { $regex: new RegExp(`^${escapeRegex(filterSec)}$`, "i") };
   }
   const recentSubmission = await db.collection("exam").findOne(examFilter);
   if (recentSubmission) {

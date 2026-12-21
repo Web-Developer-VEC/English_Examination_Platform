@@ -72,6 +72,7 @@ const getformdata = async (req, res) => {
           groupMap.get(key).students.push({
             username: studentId,
             admissionNo: student.admissionNo || student.username,
+            registerNo: student.registerNo || "",
             name: student.name,
             gender: student.gender || "Unknown",
           });
@@ -322,6 +323,10 @@ const getStudentsByDepartmentAndBatch = async (req, res) => {
     // Validate input
     // ==========================================
 
+    const cleanSection = section ? String(section).trim() : "";
+    const isAllSections =
+      !cleanSection || cleanSection.toUpperCase() === "ALL";
+
     if (!department || !department.trim()) {
       return res.status(400).json({
         success: false,
@@ -336,7 +341,7 @@ const getStudentsByDepartmentAndBatch = async (req, res) => {
       });
     }
 
-    if (!section || !section.trim()) {
+    if (!cleanSection) {
       return res.status(400).json({
         success: false,
         message: "Section is required",
@@ -349,13 +354,15 @@ const getStudentsByDepartmentAndBatch = async (req, res) => {
     // Get students
     // ==========================================
 
+    const studentFilter = {
+      department: department.trim(),
+      batch: batch.trim(),
+      ...(isAllSections ? {} : { section: cleanSection }),
+    };
+
     const students = await db
       .collection("students")
-      .find({
-        department: department.trim(),
-        batch: batch.trim(),
-        section: section.trim(),
-      })
+      .find(studentFilter)
       .sort({
         name: 1,
       })

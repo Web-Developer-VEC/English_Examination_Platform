@@ -48,15 +48,16 @@ const generateExamReport = async (req, res) => {
       });
     }
 
-    // No CIE for University examination
+    // No CIE for University examination; University reports are department-wide (section = "ALL")
     const effectiveCie = normalizedCategory === "university" ? null : (cie || null);
+    const effectiveSection = normalizedCategory === "university" ? "ALL" : section;
 
     // 1. Check "result" collection first to fetch stored URL immediately
     if (!refresh) {
       const storedReport = await getStoredClassReport({
         batch,
         department,
-        section,
+        section: effectiveSection,
         semester,
         category: normalizedCategory,
         cie: effectiveCie,
@@ -67,7 +68,7 @@ const generateExamReport = async (req, res) => {
         const isExamOngoing = await isAnyExamOngoingForClass({
           batch,
           department,
-          section,
+          section: effectiveSection,
           semester,
           category: normalizedCategory,
           cie: effectiveCie,
@@ -78,7 +79,7 @@ const generateExamReport = async (req, res) => {
         const hasUnrecordedComplete = await hasUnrecordedCompleteTest({
           batch,
           department,
-          section,
+          section: effectiveSection,
           semester,
           category: normalizedCategory,
           cie: effectiveCie,
@@ -90,7 +91,7 @@ const generateExamReport = async (req, res) => {
         const hasNewTestAssigned = await checkNewTestAssignedAfterReport({
           batch,
           department,
-          section,
+          section: effectiveSection,
           semester,
           category: normalizedCategory,
           cie: effectiveCie,
@@ -102,7 +103,7 @@ const generateExamReport = async (req, res) => {
         const availableTestCount = await countAvailableTestsForClass({
           batch,
           department,
-          section,
+          section: effectiveSection,
           semester,
           category: normalizedCategory,
           cie: effectiveCie,
@@ -153,7 +154,7 @@ const generateExamReport = async (req, res) => {
     const generatedReport = await generateAndSaveClassReport({
       batch,
       department,
-      section,
+      section: effectiveSection,
       semester,
       category: normalizedCategory,
       cie: effectiveCie,

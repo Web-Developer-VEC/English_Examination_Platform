@@ -620,12 +620,16 @@ export default function StudentResult() {
   // VALIDATE
   // ---------------------------------------------------
   const validate = () => {
-    if (!batch || !dept || !section || !sem) {
-      setError("Please select Batch, Branch, Section, and Semester.");
+    const isUniv = category?.toLowerCase() === "university";
+    if (!batch || !dept || (!isUniv && !section) || !sem) {
+      setError(
+        isUniv
+          ? "Please select Batch, Branch, and Semester."
+          : "Please select Batch, Branch, Section, and Semester.",
+      );
       return false;
     }
 
-    const isUniv = category?.toLowerCase() === "university";
     if (isUniv) {
       if (!isAdmin) {
         setError(
@@ -653,7 +657,7 @@ export default function StudentResult() {
     const requestBody = {
       batch: filters.batch,
       department: filters.dept,
-      section: filters.section,
+      section: isUniv ? "ALL" : filters.section,
       cie: isUniv ? null : filters.cie || null,
       semester: semesterValue,
       category: isUniv ? "university" : "normal",
@@ -763,6 +767,28 @@ export default function StudentResult() {
             </div>
           ) : (
             <div className="grid grid-cols-1 gap-5 md:grid-cols-2 xl:grid-cols-3">
+              {/* CATEGORY (University enabled for Admin only) */}
+              <SelectField
+                label="Category"
+                IconComponent={CalendarRange}
+                value={category}
+                onChange={(value) => {
+                  if (value === "University" && !isAdmin) {
+                    setError("University reports are enabled for Admin only.");
+                    return;
+                  }
+                  setCategory(value);
+                  if (value === "University") {
+                    setSection("");
+                    setCie("");
+                  }
+                  setError("");
+                }}
+                options={categoryOptions}
+                placeholder="Select Category"
+                disabled={!isAdmin}
+              />
+
               {/* BATCH */}
               <SelectField
                 label="Batch"
@@ -796,21 +822,23 @@ export default function StudentResult() {
                 placeholder={batch ? "Select Branch" : "Select Batch First"}
               />
 
-              {/* SECTION */}
-              <SelectField
-                label="Section"
-                IconComponent={Users}
-                value={section}
-                onChange={(value) => {
-                  setSection(value);
-                  setCie("");
-                  setSem("");
-                  setError("");
-                }}
-                options={sectionOptions}
-                placeholder={dept ? "Select Section" : "Select Branch First"}
-                disabled={!dept || sectionOptions.length === 0}
-              />
+              {/* SECTION (for Normal exams - University reports are entire department) */}
+              {category?.toLowerCase() !== "university" && (
+                <SelectField
+                  label="Section"
+                  IconComponent={Users}
+                  value={section}
+                  onChange={(value) => {
+                    setSection(value);
+                    setCie("");
+                    setSem("");
+                    setError("");
+                  }}
+                  options={sectionOptions}
+                  placeholder={dept ? "Select Section" : "Select Branch First"}
+                  disabled={!dept || sectionOptions.length === 0}
+                />
+              )}
 
               {/* SEMESTER */}
               <SelectField
@@ -824,27 +852,6 @@ export default function StudentResult() {
                 options={SEM_OPTIONS}
                 placeholder="Select Semester"
                 disabled={false}
-              />
-
-              {/* CATEGORY (University enabled for Admin only) */}
-              <SelectField
-                label="Category"
-                IconComponent={CalendarRange}
-                value={category}
-                onChange={(value) => {
-                  if (value === "University" && !isAdmin) {
-                    setError("University reports are enabled for Admin only.");
-                    return;
-                  }
-                  setCategory(value);
-                  if (value === "University") {
-                    setCie("");
-                  }
-                  setError("");
-                }}
-                options={categoryOptions}
-                placeholder="Select Category"
-                disabled={!isAdmin}
               />
 
               {/* CIE (Strictly for Normal exams - NO CIE for University) */}

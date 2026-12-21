@@ -193,6 +193,7 @@ const startExam = async (req, res) => {
 
     if (
       exam.eligibility?.section &&
+      String(exam.eligibility.section).trim().toUpperCase() !== "ALL" &&
       exam.eligibility.section !== student.section
     ) {
       return res.status(403).json({
