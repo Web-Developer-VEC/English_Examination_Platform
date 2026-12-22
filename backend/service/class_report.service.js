@@ -257,6 +257,15 @@ const generateAndSaveClassReport = async ({
         questionSetId: 1,
         inchargeStaff: 1,
         status: 1,
+        testcode: 1,
+        date: 1,
+        startTime: 1,
+        endTime: 1,
+        eligibility: 1,
+        subjectCode: 1,
+        subjectName: 1,
+        category: 1,
+        cie: 1,
       })
       .toArray();
 
@@ -391,11 +400,19 @@ const generateAndSaveClassReport = async ({
       };
     }
 
+    const scheduleTestCodeMap = new Map();
+    scheduleTests.forEach((t) => {
+      if (t?._id) {
+        scheduleTestCodeMap.set(String(t._id), t.testcode || null);
+      }
+    });
+
     const examRecords = await db
       .collection("exam")
       .find(examFilter)
       .project({
         _id: 0,
+        testId: 1,
         questionSetId: 1,
         admissionNo: 1,
         category: 1,
@@ -423,6 +440,10 @@ const generateAndSaveClassReport = async ({
         .trim()
         .toLowerCase();
 
+      const recordTestCode = record.testId
+        ? scheduleTestCodeMap.get(String(record.testId)) || null
+        : null;
+
       const isRecordMalpractice =
         record.result === "Malpractice" || record.malpractice?.status === true;
 
@@ -430,21 +451,29 @@ const generateAndSaveClassReport = async ({
         if (isRecordMalpractice) {
           entry.retest = "Malpractice";
           entry.retestMalpractice = true;
+          if (recordTestCode) entry.retestTestCode = recordTestCode;
         } else {
-          entry.retest = Math.max(
-            entry.retest === "Malpractice" ? 0 : entry.retest ?? 0,
-            Number(record.obtainedMarks) || 0
-          );
+          const nextMarks = Number(record.obtainedMarks) || 0;
+          const prevMarks =
+            entry.retest === "Malpractice" ? 0 : entry.retest ?? -1;
+          entry.retest = Math.max(prevMarks === -1 ? 0 : prevMarks, nextMarks);
+          if (recordTestCode && (nextMarks >= prevMarks || !entry.retestTestCode)) {
+            entry.retestTestCode = recordTestCode;
+          }
         }
       } else {
         if (isRecordMalpractice) {
           entry.normal = "Malpractice";
           entry.normalMalpractice = true;
+          if (recordTestCode) entry.normalTestCode = recordTestCode;
         } else {
-          entry.normal = Math.max(
-            entry.normal === "Malpractice" ? 0 : entry.normal ?? 0,
-            Number(record.obtainedMarks) || 0
-          );
+          const nextMarks = Number(record.obtainedMarks) || 0;
+          const prevMarks =
+            entry.normal === "Malpractice" ? 0 : entry.normal ?? -1;
+          entry.normal = Math.max(prevMarks === -1 ? 0 : prevMarks, nextMarks);
+          if (recordTestCode && (nextMarks >= prevMarks || !entry.normalTestCode)) {
+            entry.normalTestCode = recordTestCode;
+          }
         }
       }
     });
@@ -452,11 +481,7 @@ const generateAndSaveClassReport = async ({
     // 4. Generate HTML table headers and rows
     const extraHeaderCells =
       uniqueTestColumns
-        .map((col) =>
-          col.testcode
-            ? `<th>${col.label}<br/><span style="font-size:10px;font-weight:normal;">(TC: ${col.testcode})</span></th>`
-            : `<th>${col.label}</th>`,
-        )
+        .map(() => `<th>Test Code</th><th>Marks</th>`)
         .join("") + "<th>Total</th>";
 
     const maxTotalMarks =
@@ -476,6 +501,7 @@ const generateAndSaveClassReport = async ({
               ? studentTests.get(col.questionSetId)
               : undefined;
             let markDisplay = "AB";
+            let studentTestCode = null;
 
             if (entry) {
               if (isUniversityReport) {
@@ -485,6 +511,7 @@ const generateAndSaveClassReport = async ({
                   } else {
                     markDisplay = entry.normal;
                   }
+                  studentTestCode = entry.normalTestCode || null;
                   hasAttempt = true;
                 }
               } else {
@@ -495,6 +522,7 @@ const generateAndSaveClassReport = async ({
                   } else {
                     markDisplay = entry.retest;
                   }
+                  studentTestCode = entry.retestTestCode || null;
                   hasAttempt = true;
                 } else if (entry.normal !== undefined) {
                   if (entry.normalMalpractice || entry.normal === "Malpractice") {
@@ -502,20 +530,23 @@ const generateAndSaveClassReport = async ({
                   } else {
                     markDisplay = entry.normal;
                   }
+                  studentTestCode = entry.normalTestCode || null;
                   hasAttempt = true;
                 }
               }
             }
 
+            const testCodeCell = `<td>${studentTestCode || "-"}</td>`;
+
             if (markDisplay === "Malpractice") {
-              return `<td class="malpractice-cell"><span class="malpractice-badge">M</span></td>`;
+              return `${testCodeCell}<td class="malpractice-cell"><span class="malpractice-badge">M</span></td>`;
             }
 
             if (markDisplay !== "AB") {
               total += Number(markDisplay) || 0;
             }
 
-            return `<td>${markDisplay}</td>`;
+            return `${testCodeCell}<td>${markDisplay}</td>`;
           })
           .join("");
 
@@ -566,7 +597,49 @@ const generateAndSaveClassReport = async ({
     const batchValue = cleanBatch || "All";
     const departmentValue = cleanDept || "All";
     const sectionValue = isUniversityReport ? "All" : cleanSec || "All";
-    const academicYearValue = academicYear || "All";
+    let academicYearValue =
+      (academicYear && academicYear !== "All" ? academicYear : null) ||
+      scheduleTests.find((t) => t.eligibility?.academicYear)?.eligibility
+        ?.academicYear ||
+      null;
+    if (!academicYearValue) {
+      const ayDoc = await db
+        .collection("admin_settings")
+        .findOne({ type: "academic_year" });
+      academicYearValue = ayDoc?.academicYear || "All";
+    }
+
+    const examDateSessionSet = new Set();
+    scheduleTests.forEach((t) => {
+      if (t.startTime) {
+        const dt = new Date(t.startTime);
+        if (!Number.isNaN(dt.getTime())) {
+          const istDateStr = dt
+            .toLocaleDateString("en-GB", { timeZone: "Asia/Kolkata" })
+            .replace(/\//g, "-");
+          const istHour = Number(
+            dt.toLocaleString("en-US", {
+              timeZone: "Asia/Kolkata",
+              hour: "numeric",
+              hour12: false,
+            }),
+          );
+          const sessionLabel = istHour < 12 ? "FN" : "AN";
+          examDateSessionSet.add(`${istDateStr} (${sessionLabel})`);
+          return;
+        }
+      }
+      if (t.date) {
+        const parts = String(t.date).trim().split("-");
+        if (parts.length === 3) {
+          examDateSessionSet.add(`${parts[2]}-${parts[1]}-${parts[0]}`);
+        } else {
+          examDateSessionSet.add(String(t.date).trim());
+        }
+      }
+    });
+    const examDateSessionValue =
+      examDateSessionSet.size > 0 ? [...examDateSessionSet].join(", ") : "-";
     const semesterValue = cleanSem
       ? cleanSem.charAt(0).toUpperCase() + cleanSem.slice(1)
       : "All";
@@ -606,6 +679,7 @@ const generateAndSaveClassReport = async ({
       .replace("{{SUBJECT_NAME}}", subjectName)
       .replace("{{EXAM_TYPE_LABEL}}", examTypeLabel)
       .replace("{{EXAM_TYPE_VALUE}}", examTypeValue)
+      .replace("{{EXAM_DATE_SESSION}}", examDateSessionValue)
       .replace("{{CIE}}", cieDisplay)
       .replace("{{STAFF}}", staffValue)
       .replace("{{MARKS_HEADERS}}", extraHeaderCells)
