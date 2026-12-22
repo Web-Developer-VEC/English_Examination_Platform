@@ -493,7 +493,9 @@ export default function StudentResult() {
   // CIE and Semester are fixed options
   const [cie, setCie] = useState("");
   const [sem, setSem] = useState("");
+  const [examSession, setExamSession] = useState("All");
   const [category, setCategory] = useState("Normal");
+  const SESSION_OPTIONS = ["All", "FN", "AN"];
 
   const adminSession = getAdminSession();
   const role = adminSession?.user?.role || adminSession?.role;
@@ -660,6 +662,10 @@ export default function StudentResult() {
       section: isUniv ? "ALL" : filters.section,
       cie: isUniv ? null : filters.cie || null,
       semester: semesterValue,
+      session:
+        isUniv && filters.session && filters.session !== "All"
+          ? filters.session
+          : null,
       category: isUniv ? "university" : "normal",
     };
     const responseData = await getExamResults(requestBody);
@@ -692,6 +698,7 @@ export default function StudentResult() {
         section,
         cie: category?.toLowerCase() === "university" ? "" : cie,
         sem,
+        session: examSession,
         category,
       };
 
@@ -781,6 +788,8 @@ export default function StudentResult() {
                   if (value === "University") {
                     setSection("");
                     setCie("");
+                  } else {
+                    setExamSession("All");
                   }
                   setError("");
                 }}
@@ -853,6 +862,22 @@ export default function StudentResult() {
                 placeholder="Select Semester"
                 disabled={false}
               />
+
+              {/* SESSION (Strictly for University exams - All / FN / AN) */}
+              {category?.toLowerCase() === "university" && (
+                <SelectField
+                  label="Session"
+                  IconComponent={CalendarRange}
+                  value={examSession}
+                  onChange={(value) => {
+                    setExamSession(value || "All");
+                    setError("");
+                  }}
+                  options={SESSION_OPTIONS}
+                  placeholder="Select Session"
+                  disabled={false}
+                />
+              )}
 
               {/* CIE (Strictly for Normal exams - NO CIE for University) */}
               {category?.toLowerCase() === "normal" && (
