@@ -202,6 +202,35 @@ const startExam = async (req, res) => {
       });
     }
 
+    const eligibleAdmissions = Array.isArray(exam.eligibility?.admissionNo)
+      ? exam.eligibility.admissionNo
+          .map((a) => String(a || "").trim().toUpperCase())
+          .filter(Boolean)
+      : [];
+
+    if (eligibleAdmissions.length > 0) {
+      const studentAdm = String(student.admissionNo || "").trim().toUpperCase();
+      const studentUser = String(student.username || "").trim().toUpperCase();
+      if (
+        !eligibleAdmissions.includes(studentAdm) &&
+        (!studentUser || !eligibleAdmissions.includes(studentUser))
+      ) {
+        return res.status(403).json({
+          success: false,
+          message: "You are not eligible for this examination.",
+        });
+      }
+    } else if (
+      ["university", "retest"].includes(
+        String(exam.category || "").trim().toLowerCase(),
+      )
+    ) {
+      return res.status(403).json({
+        success: false,
+        message: "You are not eligible for this examination.",
+      });
+    }
+
     // =====================================================
     // CHECK QUESTION SET ID
     // =====================================================
