@@ -30,6 +30,7 @@ const generateExamReport = async (req, res) => {
       semester,
       academicYear,
       session,
+      date,
       category,
       refresh,
     } = data;
@@ -54,6 +55,11 @@ const generateExamReport = async (req, res) => {
     const effectiveSection = normalizedCategory === "university" ? "ALL" : section;
     const rawSession = String(session || "").trim().toUpperCase();
     const effectiveSession = ["FN", "AN"].includes(rawSession) ? rawSession : null;
+    const rawDate = String(date || "").trim();
+    const effectiveDate =
+      normalizedCategory === "university" && /^\d{4}-\d{2}-\d{2}$/.test(rawDate)
+        ? rawDate
+        : null;
 
     // 1. Check "result" collection first to fetch stored URL immediately
     if (!refresh) {
@@ -65,6 +71,7 @@ const generateExamReport = async (req, res) => {
         category: normalizedCategory,
         cie: effectiveCie,
         session: effectiveSession,
+        date: effectiveDate,
       });
 
       if (storedReport && storedReport.url) {
@@ -113,6 +120,7 @@ const generateExamReport = async (req, res) => {
           cie: effectiveCie,
           academicYear,
           session: effectiveSession,
+          date: effectiveDate,
         });
 
         // If any exam is currently ongoing, or any completed test is unrecorded,
@@ -165,6 +173,7 @@ const generateExamReport = async (req, res) => {
       cie: effectiveCie,
       academicYear,
       session: effectiveSession,
+      date: effectiveDate,
     });
 
     return res.status(200).json({

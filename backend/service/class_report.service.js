@@ -55,6 +55,19 @@ const getScheduleSessionIST = (schedule) => {
   return istHour < 12 ? "FN" : "AN";
 };
 
+const getScheduleDateIST = (schedule) => {
+  if (schedule?.startTime) {
+    const dt = new Date(schedule.startTime);
+    if (!Number.isNaN(dt.getTime())) {
+      return dt.toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+    }
+  }
+  if (schedule?.date) {
+    return String(schedule.date).trim();
+  }
+  return null;
+};
+
 /**
  * Generate Class Examination Report PDF, upload to S3, and store in "result" collection
  */
@@ -67,6 +80,7 @@ const generateAndSaveClassReport = async ({
   cie = null,
   academicYear = null,
   session = null,
+  date = null,
   triggeredTestId = null,
 }) => {
   let browser = null;
@@ -113,6 +127,9 @@ const generateAndSaveClassReport = async ({
     const cieValue = isCieReport ? cie.trim().toUpperCase() : null;
     const rawSession = session ? String(session).trim().toUpperCase() : "";
     const cleanSession = ["FN", "AN"].includes(rawSession) ? rawSession : null;
+    const rawDate = date ? String(date).trim() : "";
+    const cleanDate =
+      isUniversityReport && /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? rawDate : null;
 
     // 1. Fetch student roster from "students" collection
     const studentFilter = {};
@@ -287,6 +304,12 @@ const generateAndSaveClassReport = async ({
       })
       .toArray();
 
+    if (cleanDate) {
+      scheduleTests = scheduleTests.filter(
+        (t) => getScheduleDateIST(t) === cleanDate,
+      );
+    }
+
     if (cleanSession) {
       scheduleTests = scheduleTests.filter(
         (t) => getScheduleSessionIST(t) === cleanSession,
@@ -296,8 +319,9 @@ const generateAndSaveClassReport = async ({
     if (scheduleTests.length === 0) {
       let notFoundMsg = "No tests found for the given filters.";
       if (isUniversityReport) {
-        notFoundMsg = cleanSession
-          ? `No tests found for University examination (${cleanSession} session) with the given filters.`
+        const parts = [cleanDate, cleanSession ? `${cleanSession} session` : null].filter(Boolean);
+        notFoundMsg = parts.length > 0
+          ? `No tests found for University examination (${parts.join(", ")}) with the given filters.`
           : "No tests found for University examination with the given filters.";
       } else if (isCieReport) {
         notFoundMsg = `No tests found for CIE ${cieValue} with the given filters.`;
@@ -726,12 +750,17 @@ const generateAndSaveClassReport = async ({
     const subjectCode = (scheduleTests.length > 0 && scheduleTests[0].subjectCode) || defaultSub.subjectCode;
     const subjectName = (scheduleTests.length > 0 && scheduleTests[0].subjectName) || defaultSub.subjectName;
 
+    const displayDepartment =
+      isUniversityReport && cleanDept
+        ? getDepartmentShortCode(departmentValue)
+        : departmentValue;
+
     const compiledHtml = htmlTemplate
       .replace("{{LOGO}}", logoData)
       .replace("{{REPORT_TITLE}}", reportTitle)
       .replace("{{BATCH}}", batchValue)
       .replace("{{ACADEMIC_YEAR}}", academicYearValue)
-      .replace("{{DEPARTMENT}}", departmentValue)
+      .replace("{{DEPARTMENT}}", displayDepartment)
       .replace("{{SECTION}}", sectionValue)
       .replace("{{SEMESTER}}", semesterValue)
       .replace("{{STUDENT_ID_HEADER}}", useRegisterNo ? "Register No" : "Admission No")
@@ -809,9 +838,10 @@ const generateAndSaveClassReport = async ({
         ].join("/");
 
     // Fixed CIE-specific filename: All 4 tests of the same CIE update the exact same file path
+    const dateSuffix = cleanDate ? `-${cleanDate}` : "";
     const sessionSuffix = cleanSession ? `-${cleanSession}` : "";
     const stableFilename = isUniversityReport
-      ? `University${sessionSuffix}.pdf`
+      ? `University${dateSuffix}${sessionSuffix}.pdf`
       : isCieReport
         ? `CIE-${cieValue}${sessionSuffix}.pdf`
         : `Exam-Report${sessionSuffix}.pdf`;
@@ -828,20 +858,31 @@ const generateAndSaveClassReport = async ({
     // 9. Store / Upsert in "result" collection
     const storedSection = isUniversityReport ? "ALL" : cleanSec;
     const storedSession = cleanSession || "ALL";
+    const storedDate = isUniversityReport ? cleanDate || "ALL" : "ALL";
+    const sessionClause = cleanSession
+      ? { session: cleanSession }
+      : {
+          $or: [
+            { session: "ALL" },
+            { session: null },
+            { session: { $exists: false } },
+          ],
+        };
+    const dateClause = cleanDate
+      ? { date: cleanDate }
+      : {
+          $or: [
+            { date: "ALL" },
+            { date: null },
+            { date: { $exists: false } },
+          ],
+        };
     const filter = {
       batch: { $regex: new RegExp(`^${escapeRegex(cleanBatch)}$`, "i") },
       department: { $regex: new RegExp(`^${escapeRegex(cleanDept)}$`, "i") },
       section: { $regex: new RegExp(`^${escapeRegex(storedSection)}$`, "i") },
       category: { $regex: new RegExp(`^${escapeRegex(cleanCategory)}$`, "i") },
-      ...(cleanSession
-        ? { session: cleanSession }
-        : {
-            $or: [
-              { session: "ALL" },
-              { session: null },
-              { session: { $exists: false } },
-            ],
-          }),
+      ...(isUniversityReport ? { $and: [sessionClause, dateClause] } : sessionClause),
     };
 
     if (cleanSem) {
@@ -860,6 +901,7 @@ const generateAndSaveClassReport = async ({
       section: storedSection,
       semester: cleanSem,
       session: storedSession,
+      ...(isUniversityReport ? { date: storedDate } : {}),
       subjectCode,
       subjectName,
       category: cleanCategory,
@@ -969,6 +1011,7 @@ const getStoredClassReport = async ({
   category,
   cie,
   session = null,
+  date = null,
 }) => {
   const db = getDB();
 
@@ -979,8 +1022,11 @@ const getStoredClassReport = async ({
   const cleanCategory = category ? String(category).trim().toLowerCase() : "normal";
   const rawSession = session ? String(session).trim().toUpperCase() : "";
   const cleanSession = ["FN", "AN"].includes(rawSession) ? rawSession : null;
-
   const isUniversity = cleanCategory === "university";
+  const rawDate = date ? String(date).trim() : "";
+  const cleanDate =
+    isUniversity && /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? rawDate : null;
+
   const effectiveSec = isUniversity ? "ALL" : cleanSec;
   const isCie =
     !isUniversity &&
@@ -990,20 +1036,31 @@ const getStoredClassReport = async ({
     !["n/a", "all", "none"].includes(cie.trim().toLowerCase());
   const cieVal = isCie ? cie.trim().toUpperCase() : null;
 
+  const sessionClause = cleanSession
+    ? { session: cleanSession }
+    : {
+        $or: [
+          { session: "ALL" },
+          { session: null },
+          { session: { $exists: false } },
+        ],
+      };
+  const dateClause = cleanDate
+    ? { date: cleanDate }
+    : {
+        $or: [
+          { date: "ALL" },
+          { date: null },
+          { date: { $exists: false } },
+        ],
+      };
+
   const query = {
     batch: { $regex: new RegExp(`^${escapeRegex(cleanBatch)}$`, "i") },
     department: { $regex: new RegExp(`^${escapeRegex(cleanDept)}$`, "i") },
     section: { $regex: new RegExp(`^${escapeRegex(effectiveSec)}$`, "i") },
     category: { $regex: new RegExp(`^${escapeRegex(cleanCategory)}$`, "i") },
-    ...(cleanSession
-      ? { session: cleanSession }
-      : {
-          $or: [
-            { session: "ALL" },
-            { session: null },
-            { session: { $exists: false } },
-          ],
-        }),
+    ...(isUniversity ? { $and: [sessionClause, dateClause] } : sessionClause),
   };
 
   if (cleanSem) {
@@ -1029,10 +1086,13 @@ const countAvailableTestsForClass = async ({
   cie = null,
   academicYear = null,
   session = null,
+  date = null,
 }) => {
   const db = getDB();
   const rawSession = session ? String(session).trim().toUpperCase() : "";
   const cleanSession = ["FN", "AN"].includes(rawSession) ? rawSession : null;
+  const rawDate = date ? String(date).trim() : "";
+  const cleanDate = /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? rawDate : null;
   const cleanBatch = batch && typeof batch === "string" ? batch.trim() : null;
   const cleanDept =
     department && typeof department === "string" ? department.trim() : null;
@@ -1132,11 +1192,19 @@ const countAvailableTestsForClass = async ({
   const tests = await db
     .collection("schedule")
     .find(scheduleFilter)
-    .project({ _id: 1, questionSetId: 1, startTime: 1 })
+    .project({ _id: 1, questionSetId: 1, startTime: 1, date: 1 })
     .toArray();
-  const filteredTests = cleanSession
-    ? tests.filter((t) => getScheduleSessionIST(t) === cleanSession)
-    : tests;
+  let filteredTests = tests;
+  if (isUniv && cleanDate) {
+    filteredTests = filteredTests.filter(
+      (t) => getScheduleDateIST(t) === cleanDate,
+    );
+  }
+  if (cleanSession) {
+    filteredTests = filteredTests.filter(
+      (t) => getScheduleSessionIST(t) === cleanSession,
+    );
+  }
 
   return filteredTests.length;
 };

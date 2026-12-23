@@ -494,6 +494,7 @@ export default function StudentResult() {
   const [cie, setCie] = useState("");
   const [sem, setSem] = useState("");
   const [examSession, setExamSession] = useState("All");
+  const [examDate, setExamDate] = useState("");
   const [category, setCategory] = useState("Normal");
   const SESSION_OPTIONS = ["All", "FN", "AN"];
 
@@ -666,6 +667,7 @@ export default function StudentResult() {
         isUniv && filters.session && filters.session !== "All"
           ? filters.session
           : null,
+      date: isUniv && filters.date ? filters.date : null,
       category: isUniv ? "university" : "normal",
     };
     const responseData = await getExamResults(requestBody);
@@ -699,6 +701,7 @@ export default function StudentResult() {
         cie: category?.toLowerCase() === "university" ? "" : cie,
         sem,
         session: examSession,
+        date: examDate,
         category,
       };
 
@@ -790,6 +793,7 @@ export default function StudentResult() {
                     setCie("");
                   } else {
                     setExamSession("All");
+                    setExamDate("");
                   }
                   setError("");
                 }}
@@ -863,20 +867,52 @@ export default function StudentResult() {
                 disabled={false}
               />
 
-              {/* SESSION (Strictly for University exams - All / FN / AN) */}
+              {/* SESSION & DATE (Strictly for University exams) */}
               {category?.toLowerCase() === "university" && (
-                <SelectField
-                  label="Session"
-                  IconComponent={CalendarRange}
-                  value={examSession}
-                  onChange={(value) => {
-                    setExamSession(value || "All");
-                    setError("");
-                  }}
-                  options={SESSION_OPTIONS}
-                  placeholder="Select Session"
-                  disabled={false}
-                />
+                <>
+                  <SelectField
+                    label="Session"
+                    IconComponent={CalendarRange}
+                    value={examSession}
+                    onChange={(value) => {
+                      setExamSession(value || "All");
+                      setError("");
+                    }}
+                    options={SESSION_OPTIONS}
+                    placeholder="Select Session"
+                    disabled={false}
+                  />
+
+                  <div className="flex flex-col gap-1.5">
+                    <label className="text-[11px] font-bold uppercase tracking-wider text-gray-500 flex items-center justify-between">
+                      <span>Exam Date (Optional)</span>
+                      {examDate && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setExamDate("");
+                            setError("");
+                          }}
+                          className="text-[10px] font-semibold text-[#800000] hover:underline normal-case"
+                        >
+                          Clear
+                        </button>
+                      )}
+                    </label>
+                    <div className="relative flex items-center">
+                      <CalendarRange className="pointer-events-none absolute left-3.5 h-4 w-4 text-gray-400" />
+                      <input
+                        type="date"
+                        value={examDate}
+                        onChange={(e) => {
+                          setExamDate(e.target.value);
+                          setError("");
+                        }}
+                        className="w-full rounded-xl border border-gray-200 bg-white py-2.5 pl-10 pr-3 text-sm font-medium text-gray-800 shadow-sm outline-none transition focus:border-[#800000] focus:ring-2 focus:ring-[#800000]/10"
+                      />
+                    </div>
+                  </div>
+                </>
               )}
 
               {/* CIE (Strictly for Normal exams - NO CIE for University) */}
