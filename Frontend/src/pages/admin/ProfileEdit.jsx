@@ -384,11 +384,14 @@ const StudentProfileAccess = () => {
   };
 
   const batchOptions = useMemo(
-    () => [
-      ...new Set(
-        batchDepartmentSections.map((item) => item.batch).filter(Boolean),
+    () =>
+      [
+        ...new Set(
+          batchDepartmentSections.map((item) => item.batch).filter(Boolean),
+        ),
+      ].sort((a, b) =>
+        String(a).localeCompare(String(b), undefined, { numeric: true }),
       ),
-    ],
     [batchDepartmentSections],
   );
 
@@ -397,7 +400,9 @@ const StudentProfileAccess = () => {
       ? batchDepartmentSections.filter((item) => item.batch === selectedBatch)
       : batchDepartmentSections;
 
-    return [...new Set(rows.map((item) => item.department).filter(Boolean))];
+    return [...new Set(rows.map((item) => item.department).filter(Boolean))].sort(
+      (a, b) => String(a).localeCompare(String(b)),
+    );
   }, [batchDepartmentSections, selectedBatch]);
 
   const sectionOptions = useMemo(() => {
@@ -407,7 +412,9 @@ const StudentProfileAccess = () => {
         (!selectedDepartment || item.department === selectedDepartment),
     );
 
-    return [...new Set(rows.map((item) => item.section).filter(Boolean))];
+    return [...new Set(rows.map((item) => item.section).filter(Boolean))].sort(
+      (a, b) => String(a).localeCompare(String(b)),
+    );
   }, [batchDepartmentSections, selectedBatch, selectedDepartment]);
 
   const fetchStudents = async ({ silent = false } = {}) => {

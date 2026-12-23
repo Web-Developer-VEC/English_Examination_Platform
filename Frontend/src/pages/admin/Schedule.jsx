@@ -610,7 +610,7 @@ export default function Schedule() {
           .map((c) => c.batch)
           .filter((batch) => batch === expectedBatch),
       ),
-    ];
+    ].sort((a, b) => String(a).localeCompare(String(b), undefined, { numeric: true }));
   }, [scheduleData.batchDepartmentSections, academicYear]);
 
   useEffect(() => {
@@ -638,14 +638,20 @@ export default function Schedule() {
           });
         }
       });
-      return [...deptMap.values()];
+      return [...deptMap.values()].sort((a, b) =>
+        a.label.localeCompare(b.label, undefined, { numeric: true }),
+      );
     }
-    return filtered.map((c) => ({
-      key: `${c.department}__${c.section}`,
-      dept: c.department,
-      section: c.section,
-      label: `${c.department} - Section ${c.section}`,
-    }));
+    return filtered
+      .map((c) => ({
+        key: `${c.department}__${c.section}`,
+        dept: c.department,
+        section: c.section,
+        label: `${c.department} - Section ${c.section}`,
+      }))
+      .sort((a, b) =>
+        a.label.localeCompare(b.label, undefined, { numeric: true }),
+      );
   }, [scheduleData.batchDepartmentSections, batch, isUniversityCategory]);
 
   // Gets the exact ordered array of usernames directly out of the matched sections
@@ -745,7 +751,11 @@ export default function Schedule() {
   const TEST_CODE_OPTIONS = useMemo(
     () =>
       [...scheduleData.tests].sort((a, b) =>
-        b.questionSetId.localeCompare(a.questionSetId),
+        String(a.questionCode || "").localeCompare(
+          String(b.questionCode || ""),
+          undefined,
+          { numeric: true },
+        ),
       ),
     [scheduleData.tests],
   );
@@ -795,16 +805,15 @@ export default function Schedule() {
   }, [isAdmin, category]);
 
   const SUBJECT_OPTIONS = useMemo(() => {
-    if (
+    const list =
       Array.isArray(scheduleData.subjects) &&
       scheduleData.subjects.length > 0
-    ) {
-      return scheduleData.subjects.map((s) => s.subjectName);
-    }
-    return [
-      "COMMUNICATIVE ENGLISH LABORATORY",
-      "TECHNICAL ENGLISH LABORATORY",
-    ];
+        ? scheduleData.subjects.map((s) => s.subjectName)
+        : [
+            "COMMUNICATIVE ENGLISH LABORATORY",
+            "TECHNICAL ENGLISH LABORATORY",
+          ];
+    return [...list].sort((a, b) => String(a).localeCompare(String(b)));
   }, [scheduleData.subjects]);
 
   const captureCurrentFields = () => ({

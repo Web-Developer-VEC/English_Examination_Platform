@@ -602,7 +602,13 @@ function DeleteQuestionCard() {
   };
 
   // Extract array of strings for the custom ThemeDropdown component
-  const questionOptions = questionsList.map((q) => q.questionCode);
+  const questionOptions = questionsList
+    .map((q) => q.questionCode)
+    .sort((a, b) =>
+      String(a || "").localeCompare(String(b || ""), undefined, {
+        numeric: true,
+      }),
+    );
 
   return (
     <div className="w-full max-w-[650px] mx-auto bg-white rounded-2xl shadow-[0_8px_30px_rgb(0,0,0,0.08)] flex flex-col">
