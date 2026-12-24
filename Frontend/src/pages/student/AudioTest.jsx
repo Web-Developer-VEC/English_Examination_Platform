@@ -26,12 +26,16 @@ import {
   reportMalpractice,
 } from "../../services/studentService";
 import { getApiErrorMessage } from "../../utils/apiError";
+import AudioVolumeControl from "../../components/student/AudioVolumeControl";
 
 export default function AudioTest() {
   const navigate = useNavigate();
   const location = useLocation();
 
   const audioRef = useRef(null);
+  const audioCtxRef = useRef(null);
+  const audioSourceRef = useRef(null);
+  const gainNodeRef = useRef(null);
   const examClosedRef = useRef(false);
   const malpracticeReportingRef = useRef(false);
   const examRemainingRef = useRef(0);
@@ -58,6 +62,8 @@ export default function AudioTest() {
   const [warningMessage, setWarningMessage] = useState("");
   const [showWarning, setShowWarning] = useState(false);
   const [showFullscreenPopup, setShowFullscreenPopup] = useState(false);
+  const [volume, setVolume] = useState(100);
+  const [canBoost, setCanBoost] = useState(true);
 
   const examData = location.state;
   const studentSession = getStudentSession();
@@ -66,6 +72,14 @@ export default function AudioTest() {
   const subjectDetails = getSubjectDetails(examData?.semester);
   const formattedEndTime = formatEndTimeIST(examData?.endTime);
   const MAX_PLAYS = 2;
+  const resolvedAudioSrc = (() => {
+    const rawUrl = examData?.audioUrl;
+    if (!rawUrl) return undefined;
+    if (canBoost && /^https?:\/\//i.test(rawUrl)) {
+      return `/api/exam/audio-proxy?url=${encodeURIComponent(rawUrl)}`;
+    }
+    return rawUrl;
+  })();
   const audioProgress =
     duration > 0 ? ((duration - currentTime) / duration) * 100 : 0;
   const totalExamTime = (examData?.duration || 0) * 60;
@@ -212,8 +226,69 @@ export default function AudioTest() {
     }
   };
 
+  const ensureAudioBoostGraph = () => {
+    if (!canBoost || !audioRef.current) return;
+
+    try {
+      if (!audioCtxRef.current) {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (!AudioCtx) {
+          setCanBoost(false);
+          return;
+        }
+        const ctx = new AudioCtx();
+        const source = ctx.createMediaElementSource(audioRef.current);
+        const gainNode = ctx.createGain();
+        gainNode.gain.value = volume / 100;
+        source.connect(gainNode);
+        gainNode.connect(ctx.destination);
+
+        audioCtxRef.current = ctx;
+        audioSourceRef.current = source;
+        gainNodeRef.current = gainNode;
+        audioRef.current.volume = 1;
+      }
+
+      if (audioCtxRef.current.state === "suspended") {
+        audioCtxRef.current.resume().catch(() => {});
+      }
+    } catch (error) {
+      console.error("Web Audio boost initialization failed:", error);
+      setCanBoost(false);
+    }
+  };
+
+  useEffect(() => {
+    if (gainNodeRef.current && canBoost) {
+      gainNodeRef.current.gain.value = volume / 100;
+      if (audioRef.current) {
+        audioRef.current.volume = 1;
+      }
+    } else if (audioRef.current) {
+      audioRef.current.volume = Math.min(Math.max(volume / 100, 0), 1);
+    }
+  }, [volume, canBoost]);
+
+  useEffect(() => {
+    return () => {
+      if (audioCtxRef.current) {
+        audioCtxRef.current.close().catch(() => {});
+        audioCtxRef.current = null;
+        audioSourceRef.current = null;
+        gainNodeRef.current = null;
+      }
+    };
+  }, []);
+
+  const handleVolumeChange = (nextVolume) => {
+    const clamped = Math.max(0, Math.min(nextVolume, canBoost ? 300 : 100));
+    setVolume(clamped);
+    ensureAudioBoostGraph();
+  };
+
   const handlePlay = () => {
     if (isPlaying || isAudioLocked(playCount, MAX_PLAYS)) return;
+    ensureAudioBoostGraph();
     setIsPlaying(true);
     audioRef.current.play();
   };
@@ -988,7 +1063,8 @@ export default function AudioTest() {
           <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 flex flex-col sm:flex-row items-center gap-5">
             <audio
               ref={audioRef}
-              src={examData?.audioUrl}
+              src={resolvedAudioSrc}
+              crossOrigin={canBoost ? "anonymous" : undefined}
               preload="metadata"
               onLoadedMetadata={() => {
                 setDuration(audioRef.current.duration);
@@ -996,6 +1072,13 @@ export default function AudioTest() {
               }}
               onTimeUpdate={() => setCurrentTime(audioRef.current.currentTime)}
               onEnded={handleAudioEnd}
+              onError={() => {
+                if (canBoost) {
+                  setCanBoost(false);
+                  setVolume((prev) => Math.min(prev, 100));
+                  setTimeout(() => audioRef.current?.load(), 0);
+                }
+              }}
               className="hidden"
             />
 
@@ -1289,6 +1372,13 @@ export default function AudioTest() {
           </div>
         </div>
       </main>
+
+      <AudioVolumeControl
+        volume={volume}
+        onVolumeChange={handleVolumeChange}
+        canBoost={canBoost}
+        maxVolume={300}
+      />
     </div>
   );
 }

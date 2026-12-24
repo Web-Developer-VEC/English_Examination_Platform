@@ -13,6 +13,46 @@ const { getMarksPerQuestion } = require("../utils/marksHelper");
 const escapeRegex = (str) =>
   str ? String(str).replace(/[.*+?^${}()|[\]\\]/g, "\\$&") : "";
 
+/**
+ * Find retest schedules linked to a set of University schedules (including next-day / cross-session retests).
+ */
+const fetchLinkedUniversityRetests = async (
+  db,
+  univSchedules,
+  { batch, department, semester, academicYear, statusFilter = { $nin: ["Cancelled", "cancelled"] }, extraFilter = {} } = {},
+) => {
+  if (!Array.isArray(univSchedules) || univSchedules.length === 0) return [];
+  const univIds = univSchedules.map((s) => s._id).filter(Boolean);
+  const univQSetIds = univSchedules.map((s) => s.questionSetId).filter(Boolean);
+  if (univIds.length === 0 && univQSetIds.length === 0) return [];
+
+  const retestOr = [];
+  if (univIds.length > 0) {
+    retestOr.push({ parentScheduleId: { $in: univIds } });
+  }
+  if (univQSetIds.length > 0) {
+    retestOr.push({ retestFor: "university", questionSetId: { $in: univQSetIds } });
+    retestOr.push({ cie: { $in: [null, ""] }, questionSetId: { $in: univQSetIds } });
+  }
+
+  const filter = {
+    category: { $regex: /^retest$/i },
+    status: statusFilter,
+    ...(batch ? { "eligibility.batch": { $regex: new RegExp(`^${escapeRegex(batch)}$`, "i") } } : {}),
+    ...(department ? { "eligibility.department": { $regex: new RegExp(`^${escapeRegex(department)}$`, "i") } } : {}),
+    ...(semester ? { "eligibility.semester": { $regex: new RegExp(`^${escapeRegex(semester)}$`, "i") } } : {}),
+    ...(academicYear && academicYear !== "All" && academicYear !== "null"
+      ? { "eligibility.academicYear": academicYear }
+      : {}),
+    $or: retestOr,
+    ...extraFilter,
+  };
+
+  const retests = await db.collection("schedule").find(filter).toArray();
+  const seen = new Set(univIds.map(String));
+  return retests.filter((r) => !seen.has(String(r._id)));
+};
+
 const DEPARTMENT_SHORT_CODES = {
   "automobile engineering": "AUTO",
   "civil engineering": "CIVIL",
@@ -316,6 +356,20 @@ const generateAndSaveClassReport = async ({
       );
     }
 
+    const univScheduleTests = isUniversityReport ? [...scheduleTests] : scheduleTests;
+
+    if (isUniversityReport && univScheduleTests.length > 0) {
+      const linkedRetests = await fetchLinkedUniversityRetests(db, univScheduleTests, {
+        batch: cleanBatch,
+        department: cleanDept,
+        semester: cleanSem,
+        academicYear,
+      });
+      if (linkedRetests.length > 0) {
+        scheduleTests = [...univScheduleTests, ...linkedRetests];
+      }
+    }
+
     if (scheduleTests.length === 0) {
       let notFoundMsg = "No tests found for the given filters.";
       if (isUniversityReport) {
@@ -330,11 +384,14 @@ const generateAndSaveClassReport = async ({
     }
 
     // Filter studentRoster to only students assigned in the matched schedule(s)
-    const allHaveExplicitAdmissions = scheduleTests.every(
-      (t) =>
-        Array.isArray(t.eligibility?.admissionNo) &&
-        t.eligibility.admissionNo.length > 0,
-    );
+    const hasExplicitAdmissions = (t) =>
+      Array.isArray(t.eligibility?.admissionNo) &&
+      t.eligibility.admissionNo.length > 0;
+    const allHaveExplicitAdmissions = scheduleTests.every(hasExplicitAdmissions);
+    const univHaveExplicitAdmissions =
+      isUniversityReport &&
+      univScheduleTests.length > 0 &&
+      univScheduleTests.every(hasExplicitAdmissions);
     const assignedAdmissionSet = new Set(
       scheduleTests.flatMap((t) =>
         (t.eligibility?.admissionNo || [])
@@ -344,7 +401,7 @@ const generateAndSaveClassReport = async ({
     );
     if (
       assignedAdmissionSet.size > 0 &&
-      (isUniversityReport || allHaveExplicitAdmissions)
+      (univHaveExplicitAdmissions || allHaveExplicitAdmissions)
     ) {
       studentRoster = studentRoster.filter((s) => {
         const adm = String(s.admissionNo || "").trim().toUpperCase();
@@ -423,6 +480,7 @@ const generateAndSaveClassReport = async ({
       const marksPerQuestion = getMarksPerQuestion({
         category: test.category || cleanCategory,
         cie: test.cie || cieValue,
+        retestFor: test.retestFor || (isUniversityReport ? "university" : null),
       });
 
       return {
@@ -475,7 +533,7 @@ const generateAndSaveClassReport = async ({
 
     if (isUniversityReport) {
       examFilter.category = {
-        $regex: /^university$/i,
+        $in: ["university", "retest", "University", "Retest"],
       };
     } else {
       // Normal report category includes both normal and retest student attempts
@@ -588,35 +646,23 @@ const generateAndSaveClassReport = async ({
             let studentTestCode = null;
 
             if (entry) {
-              if (isUniversityReport) {
-                if (entry.normal !== undefined) {
-                  if (entry.normalMalpractice || entry.normal === "Malpractice") {
-                    markDisplay = "Malpractice";
-                  } else {
-                    markDisplay = entry.normal;
-                  }
-                  studentTestCode = entry.normalTestCode || null;
-                  hasAttempt = true;
+              // Both University and Normal reports prefer retest marks if taken, otherwise normal/university marks
+              if (entry.retest !== undefined) {
+                if (entry.retestMalpractice || entry.retest === "Malpractice") {
+                  markDisplay = "Malpractice";
+                } else {
+                  markDisplay = entry.retest;
                 }
-              } else {
-                // Normal report: if student took retest, include retest marks; otherwise normal marks
-                if (entry.retest !== undefined) {
-                  if (entry.retestMalpractice || entry.retest === "Malpractice") {
-                    markDisplay = "Malpractice";
-                  } else {
-                    markDisplay = entry.retest;
-                  }
-                  studentTestCode = entry.retestTestCode || null;
-                  hasAttempt = true;
-                } else if (entry.normal !== undefined) {
-                  if (entry.normalMalpractice || entry.normal === "Malpractice") {
-                    markDisplay = "Malpractice";
-                  } else {
-                    markDisplay = entry.normal;
-                  }
-                  studentTestCode = entry.normalTestCode || null;
-                  hasAttempt = true;
+                studentTestCode = entry.retestTestCode || null;
+                hasAttempt = true;
+              } else if (entry.normal !== undefined) {
+                if (entry.normalMalpractice || entry.normal === "Malpractice") {
+                  markDisplay = "Malpractice";
+                } else {
+                  markDisplay = entry.normal;
                 }
+                studentTestCode = entry.normalTestCode || null;
+                hasAttempt = true;
               }
             }
 
@@ -932,7 +978,10 @@ const generateAndSaveClassReport = async ({
       `[CLASS REPORT] Saved to result collection: ${cleanDept} Sec-${cleanSec} ${cleanCategory} ${cieValue || ""} (${uploadResult.url})`
     );
 
-    return resultDocument;
+    return {
+      ...resultDocument,
+      pdfBase64: pdf.toString("base64"),
+    };
   } catch (err) {
     if (browser) {
       await browser.close().catch(() => {});
@@ -965,23 +1014,63 @@ const generateAndSaveClassReportForSchedule = async (scheduleOrId) => {
   const semester = schedule.eligibility?.semester;
   const academicYear = schedule.eligibility?.academicYear;
   const rawCategory = (schedule.category || "normal").toLowerCase();
-  // Retest tests update the normal CIE report (since normal report includes retest marks)
-  const category = rawCategory === "university" ? "university" : "normal";
+  let category = rawCategory === "university" ? "university" : "normal";
   let cie = schedule.cie || null;
+  let reportBatch = batch;
+  let reportDept = department;
+  let reportSection = section;
+  let reportSem = semester;
+  let reportAcadYear = academicYear;
+  let reportDate = rawCategory === "university" ? getScheduleDateIST(schedule) : null;
+  let reportSession = rawCategory === "university" ? getScheduleSessionIST(schedule) : null;
 
-  // If this is a retest without explicit cie, infer CIE from the question set or normal schedule
+  // If this is a retest without explicit cie, infer CIE or parent University schedule
   if (!cie && rawCategory === "retest" && schedule.questionSetId) {
-    const normalMatch = await db.collection("schedule").findOne({
-      questionSetId: schedule.questionSetId,
-      cie: { $in: ["I", "II", "III", "i", "ii", "iii"] },
-      status: { $nin: ["Cancelled", "cancelled"] },
-    });
-    if (normalMatch?.cie) {
-      cie = String(normalMatch.cie).trim().toUpperCase();
+    if (schedule.retestFor !== "university" && !schedule.parentScheduleId) {
+      const normalMatch = await db.collection("schedule").findOne({
+        questionSetId: schedule.questionSetId,
+        cie: { $in: ["I", "II", "III", "i", "ii", "iii"] },
+        status: { $nin: ["Cancelled", "cancelled"] },
+      });
+      if (normalMatch?.cie) {
+        cie = String(normalMatch.cie).trim().toUpperCase();
+      }
+    }
+
+    if (!cie) {
+      let parentUniv = null;
+      if (schedule.parentScheduleId) {
+        parentUniv = await db.collection("schedule").findOne({
+          _id: new ObjectId(String(schedule.parentScheduleId)),
+          status: { $nin: ["Cancelled", "cancelled"] },
+        });
+      }
+      if (!parentUniv) {
+        parentUniv = await db.collection("schedule").findOne(
+          {
+            questionSetId: schedule.questionSetId,
+            ...(batch ? { "eligibility.batch": { $regex: new RegExp(`^${escapeRegex(batch)}$`, "i") } } : {}),
+            ...(department ? { "eligibility.department": { $regex: new RegExp(`^${escapeRegex(department)}$`, "i") } } : {}),
+            category: { $regex: /^university$/i },
+            status: { $nin: ["Cancelled", "cancelled"] },
+          },
+          { sort: { createdAt: -1 } }
+        );
+      }
+      if (parentUniv) {
+        category = "university";
+        reportBatch = parentUniv.eligibility?.batch || batch;
+        reportDept = parentUniv.eligibility?.department || department;
+        reportSection = parentUniv.eligibility?.section || "ALL";
+        reportSem = parentUniv.eligibility?.semester || semester;
+        reportAcadYear = parentUniv.eligibility?.academicYear || academicYear;
+        reportDate = getScheduleDateIST(parentUniv);
+        reportSession = getScheduleSessionIST(parentUniv);
+      }
     }
   }
 
-  if (!batch || !department || !section) {
+  if (!reportBatch || !reportDept || !reportSection) {
     console.warn(
       `[CLASS REPORT] Incomplete eligibility in schedule ${schedule._id}`
     );
@@ -989,13 +1078,14 @@ const generateAndSaveClassReportForSchedule = async (scheduleOrId) => {
   }
 
   return await generateAndSaveClassReport({
-    batch,
-    department,
-    section,
-    semester,
+    batch: reportBatch,
+    department: reportDept,
+    section: reportSection,
+    semester: reportSem,
     category,
     cie,
-    academicYear,
+    academicYear: reportAcadYear,
+    ...(category === "university" ? { date: reportDate, session: reportSession } : {}),
     triggeredTestId: schedule._id,
   });
 };
@@ -1276,7 +1366,13 @@ const checkNewTestAssignedAfterReport = async ({
   }
 
   if (isUniv) {
-    scheduleFilter.category = { $regex: /^university$/i };
+    scheduleFilter.$or = [
+      { category: { $regex: /^university$/i } },
+      {
+        category: { $regex: /^retest$/i },
+        $or: [{ retestFor: "university" }, { cie: { $in: [null, ""] } }],
+      },
+    ];
   } else if (isCie) {
     const cieRegex = new RegExp(`^(CIE[\\s-]*)?${escapeRegex(cieVal)}$`, "i");
 
@@ -1444,7 +1540,13 @@ const isAnyExamOngoingForClass = async ({
   }
 
   if (isUniv) {
-    scheduleFilter.category = { $regex: /^university$/i };
+    scheduleFilter.$or = [
+      { category: { $regex: /^university$/i } },
+      {
+        category: { $regex: /^retest$/i },
+        $or: [{ retestFor: "university" }, { cie: { $in: [null, ""] } }],
+      },
+    ];
   } else if (isCie) {
     const cieRegex = new RegExp(`^(CIE[\\s-]*)?${escapeRegex(cieVal)}$`, "i");
 
@@ -1603,7 +1705,13 @@ const hasUnrecordedCompleteTest = async ({
   }
 
   if (isUniv) {
-    completedFilter.category = { $regex: /^university$/i };
+    completedFilter.$or = [
+      { category: { $regex: /^university$/i } },
+      {
+        category: { $regex: /^retest$/i },
+        $or: [{ retestFor: "university" }, { cie: { $in: [null, ""] } }],
+      },
+    ];
   } else if (isCie) {
     const cieRegex = new RegExp(`^(CIE[\\s-]*)?${escapeRegex(cieVal)}$`, "i");
     const normalCieTests = await db

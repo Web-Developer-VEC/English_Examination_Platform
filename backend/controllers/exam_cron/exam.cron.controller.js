@@ -126,6 +126,7 @@ const autoSubmitExam = async (db, examAttempt, test) => {
     const marksPerQuestion = getMarksPerQuestion({
       category: examAttempt.category || test?.category,
       cie: examAttempt.cie || test?.cie,
+      retestFor: examAttempt.retestFor || test?.retestFor || null,
     });
 
     let obtainedMarks = 0;

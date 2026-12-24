@@ -466,6 +466,7 @@ const startExam = async (req, res) => {
     const marksPerQuestion = getMarksPerQuestion({
       category: exam.category,
       cie,
+      retestFor: exam.retestFor || null,
     });
 
     const examAttempt = {
@@ -478,6 +479,8 @@ const startExam = async (req, res) => {
       title: exam.title || null,
 
       category: exam.category || null,
+
+      retestFor: exam.retestFor || null,
 
       type: exam.type || questionSet.type || "audio",
 
@@ -724,6 +727,7 @@ const submitExam = async (req, res) => {
     const marksPerQuestion = getMarksPerQuestion({
       category: examAttempt.category || test.category,
       cie: examAttempt.cie || test.cie,
+      retestFor: examAttempt.retestFor || test.retestFor || null,
     });
 
     let obtainedMarks = 0;

@@ -49,6 +49,7 @@ const CATEGORY_OPTIONS = ["Normal", "Retest", "University"];
 
 const SEMESTER_OPTIONS = ["Odd", "Even"];
 const CIE_OPTIONS = ["I", "II", "III"];
+const RETEST_CIE_OPTIONS = ["I", "II", "III", "University"];
 // 12-hour clock face values
 const HOUR_VALUES = Array.from({ length: 12 }, (_, i) => i + 1); // 1..12
 const MINUTE_VALUES = Array.from({ length: 12 }, (_, i) => i * 5); // 0,5,...,55
@@ -1255,9 +1256,11 @@ export default function Schedule() {
         const finalSubjectCode =
           chosenSubject?.subjectCode || fallbackSubject.code;
 
+        const isUnivRetest = category === "Retest" && cie === "University";
         const payload = {
           category: category.toLowerCase(),
-          cie: cie || undefined,
+          cie: isUnivRetest ? undefined : (cie || undefined),
+          ...(isUnivRetest ? { retestFor: "university" } : {}),
           questionSetId,
           subjectName: finalSubjectName,
           subjectCode: finalSubjectCode,
@@ -1457,14 +1460,19 @@ export default function Schedule() {
               {(category === "Normal" || category === "Retest") && (
                 <div>
                   <label className={labelClasses}>
-                    CIE {category === "Retest" && <span className="text-xs text-gray-500 font-normal">(CIE this retest belongs to)</span>}
+                    {category === "Retest" ? "Exam / CIE" : "CIE"}{" "}
+                    {category === "Retest" && (
+                      <span className="text-xs text-gray-500 font-normal">
+                        (CIE or University this retest belongs to)
+                      </span>
+                    )}
                   </label>
                   <ThemeDropdown
                     icon={BadgeCheck}
                     value={cie}
-                    options={CIE_OPTIONS}
+                    options={category === "Retest" ? RETEST_CIE_OPTIONS : CIE_OPTIONS}
                     onChange={setCie}
-                    placeholder="Select CIE"
+                    placeholder={category === "Retest" ? "Select CIE or University" : "Select CIE"}
                   />
                 </div>
               )}

@@ -670,11 +670,15 @@ export default function StudentResult() {
       date: isUniv && filters.date ? filters.date : null,
       category: isUniv ? "university" : "normal",
     };
-    const responseData = await getExamResults(requestBody);
+    const responseData = await getExamResults({ ...requestBody, refresh: true });
 
-    if (!responseData.success || !responseData.data || !responseData.data.url) {
+    if (
+      !responseData.success ||
+      !responseData.data ||
+      (!responseData.data.pdfBase64 && !responseData.data.url)
+    ) {
       throw new Error(
-        responseData.message || "PDF URL was not returned by the server.",
+        responseData.message || "PDF data was not returned by the server.",
       );
     }
 
@@ -706,18 +710,30 @@ export default function StudentResult() {
       };
 
       const responseData = await fetchStudentResults(filters);
+      const pdfBase64 = responseData?.data?.pdfBase64;
       const pdfUrl = responseData?.data?.url;
 
-      if (!pdfUrl) {
+      if (!pdfBase64 && !pdfUrl) {
         throw new Error(
-          responseData?.message || "PDF URL was not returned by the server.",
+          responseData?.message || "PDF data was not returned by the server.",
         );
       }
 
       toast.success("Examination report ready! Opening in a new tab...");
 
-      // Open the PDF report in a single new tab
-      window.open(pdfUrl, "_blank");
+      if (pdfBase64) {
+        const binaryString = atob(pdfBase64);
+        const bytes = new Uint8Array(binaryString.length);
+        for (let i = 0; i < binaryString.length; i++) {
+          bytes[i] = binaryString.charCodeAt(i);
+        }
+        const blob = new Blob([bytes], { type: "application/pdf" });
+        const blobUrl = URL.createObjectURL(blob);
+        window.open(blobUrl, "_blank");
+        setTimeout(() => URL.revokeObjectURL(blobUrl), 60000);
+      } else {
+        window.open(pdfUrl, "_blank");
+      }
     } catch (err) {
       console.error("PDF download error:", err);
       const errMsg = getApiErrorMessage(

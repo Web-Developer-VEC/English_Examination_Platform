@@ -47,6 +47,8 @@ const scheduleExam = async (req, res) => {
       endTime,
       subjectName,
       subjectCode,
+      retestFor: rawRetestFor,
+      parentScheduleId: rawParentScheduleId,
     } = req.body;
 
     // =====================================================
@@ -229,8 +231,16 @@ const scheduleExam = async (req, res) => {
       });
     }
 
-    // Auto-resolve CIE for retest if not explicitly provided
-    if (normalizedCategory === "retest" && !normalizedCIE) {
+    // Auto-resolve CIE or University parent for retest if not explicitly provided
+    let retestFor = rawRetestFor
+      ? String(rawRetestFor).trim().toLowerCase()
+      : null;
+    let parentScheduleId =
+      rawParentScheduleId && ObjectId.isValid(String(rawParentScheduleId))
+        ? new ObjectId(String(rawParentScheduleId))
+        : null;
+
+    if (normalizedCategory === "retest" && !normalizedCIE && retestFor !== "university") {
       const normalSchedule = await db.collection("schedule").findOne({
         questionSetId: questionObjectId,
         cie: { $in: ["I", "II", "III", "i", "ii", "iii"] },
@@ -238,6 +248,36 @@ const scheduleExam = async (req, res) => {
       });
       if (normalSchedule?.cie) {
         normalizedCIE = String(normalSchedule.cie).trim().toUpperCase();
+        retestFor = retestFor || "normal";
+      } else {
+        const univSchedule = await db.collection("schedule").findOne(
+          {
+            questionSetId: questionObjectId,
+            "eligibility.batch": String(batch).trim(),
+            "eligibility.department": String(department).trim(),
+            category: { $regex: /^university$/i },
+            status: { $nin: ["Cancelled", "cancelled"] },
+          },
+          { sort: { createdAt: -1 } }
+        );
+        if (univSchedule) {
+          retestFor = "university";
+          parentScheduleId = parentScheduleId || univSchedule._id;
+        }
+      }
+    } else if (normalizedCategory === "retest" && retestFor === "university" && !parentScheduleId) {
+      const univSchedule = await db.collection("schedule").findOne(
+        {
+          questionSetId: questionObjectId,
+          "eligibility.batch": String(batch).trim(),
+          "eligibility.department": String(department).trim(),
+          category: { $regex: /^university$/i },
+          status: { $nin: ["Cancelled", "cancelled"] },
+        },
+        { sort: { createdAt: -1 } }
+      );
+      if (univSchedule) {
+        parentScheduleId = univSchedule._id;
       }
     }
 
@@ -469,6 +509,8 @@ const scheduleExam = async (req, res) => {
       category: normalizedCategory,
       type: examType,
       cie: normalizedCIE,
+      ...(normalizedCategory === "retest" && retestFor ? { retestFor } : {}),
+      ...(normalizedCategory === "retest" && parentScheduleId ? { parentScheduleId } : {}),
       questionSetId: questionObjectId,
       subjectName: finalSubjectName,
       subjectCode: finalSubjectCode,

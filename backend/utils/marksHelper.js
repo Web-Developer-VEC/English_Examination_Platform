@@ -3,9 +3,14 @@
  * University exams and CIE III (Model) exams award 2 marks per question;
  * all other exams (CIE I, CIE II, etc.) award 1 mark per question.
  */
-const getMarksPerQuestion = ({ category, cie } = {}) => {
+const getMarksPerQuestion = ({ category, cie, retestFor } = {}) => {
   const cleanCategory = String(category || "").trim().toLowerCase();
   if (cleanCategory === "university") {
+    return 2;
+  }
+
+  const cleanRetestFor = String(retestFor || "").trim().toLowerCase();
+  if (cleanCategory === "retest" && cleanRetestFor === "university") {
     return 2;
   }
 
@@ -14,7 +19,7 @@ const getMarksPerQuestion = ({ category, cie } = {}) => {
     .toUpperCase()
     .replace(/^CIE[\s-]*/i, "");
 
-  if (cleanCie === "III" || cleanCie === "3") {
+  if (cleanCie === "III" || cleanCie === "3" || cleanCie === "UNIVERSITY") {
     return 2;
   }
 
